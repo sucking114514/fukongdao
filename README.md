@@ -2,7 +2,7 @@
 
 专为电脑大屏设计的现代桌面端 **X岛匿名版（`nmbxd1.com`）** 第三方客户端，基于 Electron 33 + Vite 6 + React 18 + TypeScript + Tailwind CSS v4 构建（主进程零外部运行时 npm 依赖）。
 
-- **当前版本**：`v0.3.1`
+- **当前版本**：`v0.3.2`
 - **本地 Agent 控制接口文档**：[agent-bridge.md](agent-bridge.md)
 
 ---

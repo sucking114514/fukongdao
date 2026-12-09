@@ -15,6 +15,7 @@ export interface RefPreviewState {
 interface RefPopoverProps {
   preview: RefPreviewState | null;
   poHash?: string;
+  ownCookieHashes?: ReadonlySet<string>;
   cdnBase: string;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
@@ -25,6 +26,7 @@ interface RefPopoverProps {
 export const RefPopover: React.FC<RefPopoverProps> = ({
   preview,
   poHash,
+  ownCookieHashes,
   cdnBase,
   onMouseEnter,
   onMouseLeave,
@@ -115,6 +117,18 @@ export const RefPopover: React.FC<RefPopoverProps> = ({
                   style={{ color: post.admin === 1 ? 'var(--admin)' : 'var(--text-primary)' }}
                 >
                   {post.user_hash}
+                </span>
+              )}
+              {Boolean(post.user_hash && ownCookieHashes?.has(post.user_hash.trim())) && (
+                <span
+                  className="text-[9.5px] font-semibold px-1 py-[1px] rounded-[4px] border leading-none"
+                  style={{
+                    backgroundColor: 'color-mix(in srgb, var(--accent) 12%, var(--bg-surface))',
+                    borderColor: 'color-mix(in srgb, var(--accent) 26%, transparent)',
+                    color: 'var(--accent-text)',
+                  }}
+                >
+                  我
                 </span>
               )}
               <span className="font-mono-num text-[11px]" style={{ color: 'var(--text-muted)' }}>

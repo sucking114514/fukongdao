@@ -3,8 +3,6 @@ import {
   ArrowDown,
   Bookmark,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Loader2,
   RefreshCw,
   Share2,
@@ -24,6 +22,7 @@ import type {
   PublicCookie,
 } from '../types/nmb';
 import { isTipsPost, stripTagsInline } from '../utils/format';
+import { PagePicker } from './PagePicker';
 import { PostCard } from './PostCard';
 import { ReplyComposer } from './ReplyComposer';
 
@@ -139,12 +138,7 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
   onClose,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [pageInput, setPageInput] = useState(String(page));
   const [sharedCopied, setSharedCopied] = useState(false);
-
-  useEffect(() => {
-    setPageInput(String(page));
-  }, [page]);
 
   useEffect(() => {
     setSharedCopied(false);
@@ -173,6 +167,17 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
   const isPoOnly = poFilterMode === 'po-only';
   const isExcludePo = poFilterMode === 'exclude-po';
 
+  const ownCookieHashSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of cookies) {
+      const name = c.cookieName?.trim();
+      if (name) set.add(name);
+    }
+    return set;
+  }, [cookies]);
+
+  const isMePost = (p: PostItem) => Boolean(p.user_hash && ownCookieHashSet.has(p.user_hash.trim()));
+
   const visibleReplies = useMemo(() => {
     const blockedCookieSet = new Set(blockedCookies.map((c) => c.trim().toLowerCase()).filter(Boolean));
     const keywords = blockedKeywords.map((k) => k.trim().toLowerCase()).filter(Boolean);
@@ -188,16 +193,6 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
       return true;
     });
   }, [replies, hideTips, isExcludePo, thread?.user_hash, blockedCookies, blockedKeywords]);
-
-  const handlePageSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const num = Number(pageInput);
-    if (Number.isInteger(num) && num >= 1 && num <= totalPages) {
-      onJumpPage(num);
-    } else {
-      setPageInput(String(page));
-    }
-  };
 
   const handleShare = () => {
     onShareThreadNo(threadId);
@@ -435,6 +430,7 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
             cdnBase={cdnBase}
             fontSize={fontSize}
             isPo
+            isMe={isMePost(thread)}
             isHighlighted={highlightedFloorId === thread.id}
             onQuoteNo={onQuoteNo}
             onOpenImage={onOpenImage}
@@ -466,63 +462,14 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
             </div>
 
             {totalPages > 1 && !isPoOnly && (
-              <form onSubmit={handlePageSubmit} className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={page <= 1 || loading}
-                  onClick={() => onJumpPage(page - 1)}
-                  className="w-6 h-6 rounded border flex items-center justify-center disabled:opacity-35 cursor-pointer"
-                  style={{
-                    borderColor: 'var(--border)',
-                    color: 'var(--text-secondary)',
-                    backgroundColor: 'var(--bg-surface)',
-                  }}
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-                <input
-                  type="text"
-                  value={pageInput}
-                  onChange={(e) => setPageInput(e.target.value.replace(/\D/g, ''))}
-                  className="w-9 h-6 rounded border text-center font-mono-num text-[11.5px] outline-none"
-                  style={{
-                    borderColor: 'var(--border)',
-                    backgroundColor: 'var(--bg-surface)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-                <span className="text-[11px] font-mono-num" style={{ color: 'var(--text-muted)' }}>
-                  /{totalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={page >= totalPages || loading}
-                  onClick={() => onJumpPage(page + 1)}
-                  className="w-6 h-6 rounded border flex items-center justify-center disabled:opacity-35 cursor-pointer"
-                  style={{
-                    borderColor: 'var(--border)',
-                    color: 'var(--text-secondary)',
-                    backgroundColor: 'var(--bg-surface)',
-                  }}
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-                {page < totalPages && (
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => onJumpPage(totalPages)}
-                    className="h-6 px-1.5 rounded border text-[11px] cursor-pointer ml-0.5"
-                    style={{
-                      borderColor: 'var(--border)',
-                      backgroundColor: 'var(--bg-surface)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    末页
-                  </button>
-                )}
-              </form>
+              <PagePicker
+                page={page}
+                totalPages={totalPages}
+                loading={loading}
+                placement="down"
+                testIdPrefix="page-picker-top"
+                onJumpPage={onJumpPage}
+              />
             )}
           </div>
         )}
@@ -536,6 +483,7 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
             cdnBase={cdnBase}
             fontSize={fontSize}
             isPo={Boolean(thread && reply.user_hash === thread.user_hash)}
+            isMe={isMePost(reply)}
             isHighlighted={highlightedFloorId === reply.id}
             onQuoteNo={onQuoteNo}
             onOpenImage={onOpenImage}
@@ -558,27 +506,37 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
           </div>
         )}
 
-        {/* Load next page inline */}
-        {thread && !isPoOnly && hasNextPage && (
-          <div className="pt-1 pb-2 flex justify-center">
-            <button
-              type="button"
-              onClick={onLoadNextPage}
-              disabled={loadingMore}
-              className="h-8 px-4 rounded-lg border text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border)',
-                color: 'var(--text-secondary)',
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover)')}
-              onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
-            >
-              {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>
-                {loadingMore ? '加载中...' : `继续加载第 ${maxLoadedPage + 1} / ${totalPages} 页`}
-              </span>
-            </button>
+        {/* Load next page inline & bottom page picker (#29) */}
+        {thread && !isPoOnly && totalPages > 1 && (
+          <div className="pt-1 pb-2 flex flex-wrap items-center justify-center gap-2.5">
+            {hasNextPage && (
+              <button
+                type="button"
+                onClick={onLoadNextPage}
+                disabled={loadingMore}
+                className="h-8 px-4 rounded-lg border text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--text-secondary)',
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover)')}
+                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
+              >
+                {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {loadingMore ? '加载中...' : `继续加载第 ${maxLoadedPage + 1} / ${totalPages} 页`}
+                </span>
+              </button>
+            )}
+            <PagePicker
+              page={maxLoadedPage}
+              totalPages={totalPages}
+              loading={loading}
+              placement="up"
+              testIdPrefix="page-picker-bottom"
+              onJumpPage={onJumpPage}
+            />
           </div>
         )}
 

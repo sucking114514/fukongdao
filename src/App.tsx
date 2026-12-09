@@ -1455,6 +1455,9 @@ export default function App() {
       <RefPopover
         preview={refPreview}
         poHash={detailThread?.user_hash}
+        ownCookieHashes={
+          new Set(cookies.map((c) => c.cookieName?.trim() || '').filter(Boolean))
+        }
         cdnBase={cdnBase}
         onMouseEnter={() => {
           if (refHideTimerRef.current) {

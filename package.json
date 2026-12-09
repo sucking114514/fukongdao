@@ -1,7 +1,7 @@
 {
   "name": "fukongdao",
   "productName": "浮空岛",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "浮空岛 — 现代桌面端 X岛匿名版客户端",
   "license": "MIT",
   "main": "dist-electron/main.js",

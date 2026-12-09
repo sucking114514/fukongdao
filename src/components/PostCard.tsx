@@ -28,6 +28,7 @@ interface PostCardProps {
   cdnBase: string;
   fontSize: FontSizeMode;
   isPo?: boolean;
+  isMe?: boolean;
   isSelected?: boolean;
   isSubscribed?: boolean;
   isHighlighted?: boolean;
@@ -53,6 +54,7 @@ export const PostCard: React.FC<PostCardProps> = ({
   cdnBase,
   fontSize,
   isPo = false,
+  isMe = false,
   isSelected = false,
   isSubscribed = false,
   isHighlighted = false,
@@ -386,6 +388,20 @@ export const PostCard: React.FC<PostCardProps> = ({
               }}
             >
               {post.user_hash || '未知饼干'}
+            </span>
+          )}
+          {isMe && (
+            <span
+              data-testid={`me-badge-${post.id}`}
+              className="text-[10px] font-semibold px-1.5 py-[1.5px] rounded-[4px] border leading-none"
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--accent) 12%, var(--bg-surface))',
+                borderColor: 'color-mix(in srgb, var(--accent) 26%, transparent)',
+                color: 'var(--accent-text)',
+              }}
+              title="当前为你的已保存饼干"
+            >
+              我
             </span>
           )}
           {showName && (

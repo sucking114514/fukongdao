@@ -1,0 +1,48 @@
+appId: io.github.sucking114514.fukongdao
+productName: 浮空岛
+
+directories:
+  output: release-mac
+
+# 仅纳入运行时所需的项目文件；源码、开发脚本与配置不在白名单内。
+files:
+  - 'dist/**/*'
+  - 'dist-electron/**/*'
+  - 'assets/**/*'
+  - 'package.json'
+  # Vite 已打包渲染端依赖；Electron 主进程仅使用内置模块和项目代码。
+  - '!**/node_modules/**'
+  - '!**/{__tests__,__mocks__,test,tests}/**'
+  - '!**/*.{spec,test}.*'
+  - '!**/*.map'
+
+mac:
+  icon: assets/icon.png
+  category: public.app-category.social-networking
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  artifactName: 'FuKongDao-${version}-mac-${arch}.${ext}'
+  # 不查找 Developer ID；CI 在 afterPack 中进行 ad-hoc 签名。
+  # 接入正式签名时，移除此处的 identity: null 和 CI 的 afterPack 覆盖，
+  # 在 CI 提供 CSC_LINK / CSC_KEY_PASSWORD，并取消禁用证书自动发现。
+  # 保持 hardenedRuntime 开启，配置 mac.notarize 与 Apple 公证凭据
+  # （如 APPLE_API_KEY / APPLE_API_KEY_ID / APPLE_API_ISSUER）。
+  identity: null
+
+dmg:
+  title: '${productName} ${version}'
+  window:
+    width: 540
+    height: 360
+  iconSize: 96
+  contents:
+    - x: 145
+      y: 180
+      type: file
+    - x: 395
+      y: 180
+      type: link
+      path: /Applications

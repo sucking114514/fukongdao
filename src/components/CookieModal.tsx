@@ -80,6 +80,7 @@ export const CookieModal: React.FC<CookieModalProps> = ({
 
   if (!open) return null;
 
+  const isMac = window.fukongdao?.platform === 'darwin';
   const hasMissingShortName = cookies.some((c) => !c.cookieName);
 
   const handleOpenLogin = async () => {
@@ -245,7 +246,11 @@ export const CookieModal: React.FC<CookieModalProps> = ({
             style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
           >
             <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: 'var(--success)' }} />
-            <span>所有饼干凭证仅保存在本机并由 Windows 系统安全存储加密，界面已隐藏原始编码串。</span>
+            <span>
+              {isMac
+                ? '所有饼干凭证仅保存在本机，默认使用系统钥匙串加密，界面已隐藏原始编码串。'
+                : '所有饼干凭证仅保存在本机并由 Windows 系统安全存储加密，界面已隐藏原始编码串。'}
+            </span>
           </div>
 
           {err && (

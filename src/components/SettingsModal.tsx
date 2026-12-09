@@ -89,6 +89,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onNotify,
   onClose,
 }) => {
+  const isMac = window.fukongdao?.platform === 'darwin';
   const [uuidDraft, setUuidDraft] = useState(feedUuid);
   const [apiDraft, setApiDraft] = useState(settings.apiBase);
   const [webDraft, setWebDraft] = useState(settings.webBase);
@@ -221,6 +222,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const res = await window.fukongdao.app.openFolder(imageDirInfo?.currentDir);
     if (!res.ok) {
       onNotify('error', res.error || '打开目录失败');
+    } else if (res.notice) {
+      onNotify('info', res.notice);
     }
   };
 
@@ -418,7 +421,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </div>
                 <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  默认位于安装目录 saved-images
+                  默认位于{isMac ? '图片目录内的 FuKongDao 文件夹' : '安装目录内的 saved-images 文件夹'}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
@@ -450,7 +453,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleOpenImageSaveDir()}
-                  title="在资源管理器中打开该文件夹"
+                  title={`在${isMac ? '访达' : '资源管理器'}中打开该文件夹`}
                   className="h-8 px-2 rounded-lg border text-[12px] flex items-center gap-1 shrink-0 cursor-pointer"
                   style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
                 >

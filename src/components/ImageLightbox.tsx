@@ -77,8 +77,10 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({ image, onClose, on
     try {
       const res = await window.fukongdao.app.saveImage(image.fullUrl, image.name);
       if (res.ok) {
-        onNotify('success', '图片已保存');
-      } else if (!res.canceled) {
+        onNotify('success', res.notice ? `图片已保存。保存对话框：${res.notice}` : '图片已保存');
+      } else if (res.canceled) {
+        if (res.notice) onNotify('info', `保存对话框：${res.notice}`);
+      } else {
         onNotify('error', res.error || '保存图片失败');
       }
     } finally {

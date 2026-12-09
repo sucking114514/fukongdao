@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, session, shell } from 'electron';
+import type { MenuItemConstructorOptions } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AgentBridgeServer } from './agentBridge';
@@ -35,12 +36,43 @@ let feedWatcher: FeedWatcher | null = null;
 let agentBridge: AgentBridgeServer | null = null;
 
 function getDefaultImageSaveDir(): string {
+  if (process.platform === 'darwin') {
+    return path.join(app.getPath('pictures'), 'FuKongDao');
+  }
   return path.join(path.dirname(app.getPath('exe')), 'saved-images');
 }
 
 function getEffectiveImageSaveDir(customDir?: string): string {
   const trimmed = (customDir || '').trim();
   return trimmed || getDefaultImageSaveDir();
+}
+
+function ensureDirectory(dir: string): void {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  if (!fs.statSync(dir).isDirectory()) {
+    throw new Error('目标路径不是文件夹');
+  }
+}
+
+function prepareImageDirectory(target: string): { dir: string; notice?: string } {
+  try {
+    ensureDirectory(target);
+    return { dir: target };
+  } catch (err) {
+    const picturesDir = app.getPath('pictures');
+    if (path.resolve(target) === path.resolve(picturesDir)) {
+      throw new Error(`无法使用系统图片目录 ${picturesDir}：${err instanceof Error ? err.message : String(err)}`);
+    }
+    try {
+      ensureDirectory(picturesDir);
+    } catch (fallbackErr) {
+      const detail = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+      throw new Error(`无法使用图片保存目录 ${target}，也无法使用系统图片目录 ${picturesDir}：${detail}`);
+    }
+    return { dir: picturesDir, notice: `无法使用配置的图片保存目录，已回退到系统图片目录：${picturesDir}` };
+  }
 }
 
 function sanitizeFileName(name: string): string {
@@ -84,10 +116,37 @@ function notifyLoginDetected(): void {
   });
 }
 
+function registerMacApplicationMenu(): void {
+  if (process.platform !== 'darwin') return;
+
+  const viewMenu: MenuItemConstructorOptions[] = [
+    {
+      label: '刷新当前视图',
+      accelerator: 'CommandOrControl+R',
+      click: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('app:refresh-view');
+        }
+      },
+    },
+  ];
+  if (!app.isPackaged) {
+    viewMenu.push({ type: 'separator' }, { role: 'toggleDevTools' });
+  }
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { role: 'appMenu' },
+    { role: 'editMenu' },
+    { label: '视图', submenu: viewMenu },
+    { role: 'windowMenu' },
+  ]));
+}
+
 function createMainWindow(): void {
   const store = getStore();
   const settings = store.getSettings();
   const savedBounds = store.getWindowBounds();
+  const isMac = process.platform === 'darwin';
 
   mainWindow = new BrowserWindow({
     width: savedBounds?.width ?? 1360,
@@ -96,7 +155,9 @@ function createMainWindow(): void {
     y: savedBounds?.y,
     minWidth: 880,
     minHeight: 580,
-    frame: false,
+    ...(isMac
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 12 } }
+      : { frame: false }),
     title: '浮空岛',
     icon: resolveAppIconPath(),
     backgroundColor: getThemeBackgroundColor(settings.theme),
@@ -576,11 +637,9 @@ function registerIpc(): void {
   ipcMain.handle('app:open-folder', async (_e, dirPath?: string) => {
     try {
       const target = (dirPath || '').trim() || getEffectiveImageSaveDir(store.getSettings().imageSaveDir);
-      if (!fs.existsSync(target)) {
-        fs.mkdirSync(target, { recursive: true });
-      }
-      const errMsg = await shell.openPath(target);
-      return errMsg ? { ok: false, error: errMsg } : { ok: true, dir: target };
+      const { dir, notice } = prepareImageDirectory(target);
+      const errMsg = await shell.openPath(dir);
+      return errMsg ? { ok: false, error: `无法打开目录 ${dir}：${errMsg}` } : { ok: true, dir, notice };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -592,24 +651,17 @@ function registerIpc(): void {
       const rawName = suggestedName || path.basename(new URL(url).pathname) || 'image.jpg';
       const defaultName = sanitizeFileName(rawName);
       const saveDir = getEffectiveImageSaveDir(store.getSettings().imageSaveDir);
-      try {
-        if (!fs.existsSync(saveDir)) {
-          fs.mkdirSync(saveDir, { recursive: true });
-        }
-      } catch {
-        // fallback handled by dialog if path is inaccessible
-      }
-      const initialDir = fs.existsSync(saveDir) ? saveDir : app.getPath('pictures');
+      const { dir, notice } = prepareImageDirectory(saveDir);
       const result = await dialog.showSaveDialog(mainWindow, {
         title: '保存图片',
-        defaultPath: path.join(initialDir, defaultName),
+        defaultPath: path.join(dir, defaultName),
       });
       if (result.canceled || !result.filePath) {
-        return { ok: false, canceled: true };
+        return { ok: false, canceled: true, notice };
       }
       const buf = await nmbApi.downloadImageBuffer(url);
       fs.writeFileSync(result.filePath, buf);
-      return { ok: true, filePath: result.filePath };
+      return { ok: true, filePath: result.filePath, notice };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -946,6 +998,7 @@ if (!gotLock) {
 
     setupMemberCookieWatcher();
     registerIpc();
+    registerMacApplicationMenu();
     createMainWindow();
     feedWatcher.start();
     void agentBridge.syncWithSettings();

@@ -1,0 +1,124 @@
+name: 构建 macOS 安装包
+
+'on':
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 打包 macOS (${{ matrix.arch }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    env:
+      BUILD_ARCH: ${{ matrix.arch }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+      - name: 类型检查
+        run: npm run typecheck
+      - name: 编译应用
+        run: npm run build
+
+      - name: 打包 DMG 和 ZIP（ad-hoc 签名与校验）
+        shell: bash
+        run: |
+          hook="$RUNNER_TEMP/sign-fukongdao.cjs"
+          cat > "$hook" <<'EOF'
+          const { execFileSync } = require('node:child_process');
+          const { join } = require('node:path');
+
+          module.exports = async ({ appOutDir, packager }) => {
+            const name = packager.appInfo.productFilename;
+            const app = join(appOutDir, `${name}.app`);
+            const binary = join(app, 'Contents', 'MacOS', name);
+            const arch = process.env.BUILD_ARCH === 'x64' ? 'x86_64' : 'arm64';
+            const run = (file, args) => execFileSync(file, args, { stdio: 'inherit' });
+
+            // 在生成 DMG 和 ZIP 前处理同一个 .app，两个产物都包含已校验的签名。
+            console.log('使用本地 ad-hoc 签名；这不是 Developer ID 签名，也不包含 Apple 公证。');
+            run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', app]);
+            run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
+            const actualArch = execFileSync('/usr/bin/lipo', ['-archs', binary], { encoding: 'utf8' }).trim();
+            if (actualArch !== arch) {
+              throw new Error(`架构不匹配：预期 ${arch}，实际 ${actualArch}`);
+            }
+          };
+          EOF
+
+          ./node_modules/.bin/electron-builder --mac dmg zip "--$BUILD_ARCH" --publish never "--config.afterPack=$hook"
+
+          version="$(node -p 'require("./package.json").version')"
+          for ext in dmg zip; do
+            artifact="release-mac/FuKongDao-${version}-mac-${BUILD_ARCH}.${ext}"
+            if [[ ! -s "$artifact" ]]; then
+              echo "::error::缺少产物或文件为空：$artifact"
+              exit 1
+            fi
+          done
+
+      - name: 上传构建产物（保留 14 天）
+        uses: actions/upload-artifact@v4
+        with:
+          name: fukongdao-macos-${{ matrix.arch }}
+          path: |
+            release-mac/FuKongDao-*-mac-${{ matrix.arch }}.dmg
+            release-mac/FuKongDao-*-mac-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: 发布 macOS 安装包到 GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: 下载两种架构的构建产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: fukongdao-macos-*
+          path: macos-artifacts
+          merge-multiple: true
+
+      - name: 发布四个安装包及安装指引
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: |
+            macos-artifacts/FuKongDao-*-mac-arm64.dmg
+            macos-artifacts/FuKongDao-*-mac-arm64.zip
+            macos-artifacts/FuKongDao-*-mac-x64.dmg
+            macos-artifacts/FuKongDao-*-mac-x64.zip
+          fail_on_unmatched_files: true
+          append_body: true
+          generate_release_notes: false
+          body: |
+            ## macOS 安装
+
+            - Apple Silicon（M 系列芯片）：下载 `mac-arm64.dmg` 或 `mac-arm64.zip` 后缀的文件。
+            - Intel 芯片：下载 `mac-x64.dmg` 或 `mac-x64.zip` 后缀的文件。
+            - 打开 DMG，将「浮空岛」拖入「应用程序」；如果下载的是 ZIP，请先解压，再将「浮空岛」移入「应用程序」。
+
+            ### 首次打开与 Gatekeeper
+
+            当前安装包使用 ad-hoc 签名，未使用 Apple Developer ID 签名或公证。请仅在确认文件来自本仓库的官方 Release 后继续：
+
+            1. 从「应用程序」尝试打开「浮空岛」。若系统提示无法验证开发者或无法检查恶意软件，请关闭提示。
+            2. 打开「系统设置 → 隐私与安全性」，在「安全性」区找到「浮空岛」，点击「仍要打开」。该按钮通常在尝试打开后一小时内可见。
+            3. 在确认对话框中点击「打开」，必要时按系统提示进行身份验证。此操作无需关闭 Gatekeeper。

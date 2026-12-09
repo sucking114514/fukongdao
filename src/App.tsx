@@ -521,6 +521,17 @@ export default function App() {
     [fetchDetail],
   );
 
+  const refreshView = useCallback(() => {
+    if (activeNav.kind !== 'history' && activeNav.kind !== 'myposts') {
+      void fetchList(activeNav, 1, false);
+    }
+    if (selectedThreadId !== null) {
+      void fetchDetail(selectedThreadId, detailPage, poFilterMode === 'po-only', false);
+    }
+  }, [activeNav, selectedThreadId, detailPage, poFilterMode, fetchList, fetchDetail]);
+
+  useEffect(() => window.fukongdao?.app.onRefreshView(refreshView), [refreshView]);
+
   // Global keyboard shortcuts (Esc closes detail split pane ONLY when no modal/lightbox open; modals close ONLY via × #3)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -532,29 +543,12 @@ export default function App() {
         }
       } else if (e.key === 'F5') {
         e.preventDefault();
-        if (activeNav.kind !== 'history' && activeNav.kind !== 'myposts') {
-          void fetchList(activeNav, 1, false);
-        }
-        if (selectedThreadId !== null) {
-          void fetchDetail(selectedThreadId, detailPage, poFilterMode === 'po-only', false);
-        }
+        refreshView();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [
-    lightboxImage,
-    newThreadOpen,
-    cookieModalOpen,
-    settingsModalOpen,
-    confirmConfig,
-    selectedThreadId,
-    activeNav,
-    detailPage,
-    poFilterMode,
-    fetchList,
-    fetchDetail,
-  ]);
+  }, [lightboxImage, newThreadOpen, cookieModalOpen, settingsModalOpen, confirmConfig, selectedThreadId, refreshView]);
 
   // Agent Bridge renderer RPC listener (#11 — read / navigate / draft-only, NEVER auto-submits)
   const latestStateRef = useRef({

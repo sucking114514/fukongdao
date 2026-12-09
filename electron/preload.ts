@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 const bridge = {
+  platform: process.platform,
   window: {
     minimize: () => ipcRenderer.invoke('window:minimize'),
     toggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
@@ -13,6 +14,11 @@ const bridge = {
     },
   },
   app: {
+    onRefreshView: (cb: () => void) => {
+      const listener = () => cb();
+      ipcRenderer.on('app:refresh-view', listener);
+      return () => ipcRenderer.removeListener('app:refresh-view', listener);
+    },
     openExternal: (url: string) => ipcRenderer.invoke('app:open-external', url),
     getImageSaveDir: () => ipcRenderer.invoke('app:get-image-save-dir'),
     pickImageSaveDir: () => ipcRenderer.invoke('app:pick-image-save-dir'),

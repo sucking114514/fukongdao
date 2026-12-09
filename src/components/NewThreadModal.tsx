@@ -100,6 +100,9 @@ export const NewThreadModal: React.FC<NewThreadModalProps> = ({
   onClose,
   onSubmit,
 }) => {
+  const isMac = window.fukongdao?.platform === 'darwin';
+  const sendShortcut = isMac ? '⌘+Enter' : 'Ctrl+Enter';
+  const pasteShortcut = isMac ? '⌘+V' : 'Ctrl+V';
   const [fid, setFid] = useState<number>(defaultFid || 4);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
@@ -567,7 +570,7 @@ export const NewThreadModal: React.FC<NewThreadModalProps> = ({
               }
             }}
             onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+              if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                 e.preventDefault();
                 void handleSubmit();
               }
@@ -576,8 +579,8 @@ export const NewThreadModal: React.FC<NewThreadModalProps> = ({
             maxLength={10000}
             placeholder={
               isReportMode
-                ? '已预填被举报串号，请补充详细违规说明… 支持粘贴/拖入截图，Ctrl+Enter 发送'
-                : '写下想发的内容… 支持直接粘贴或拖入 1 张图片，Ctrl+Enter 发送'
+                ? `已预填被举报串号，请补充详细违规说明… 支持粘贴/拖入截图，${sendShortcut} 发送`
+                : `写下想发的内容… 支持直接粘贴或拖入 1 张图片，${sendShortcut} 发送`
             }
             className="w-full p-3.5 rounded-lg border outline-none text-[14px] leading-relaxed resize-y min-h-[150px] max-h-[340px] select-text"
             style={{
@@ -751,6 +754,7 @@ export const NewThreadModal: React.FC<NewThreadModalProps> = ({
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
+              title={`附加图片（每条限 1 张，也可直接 ${pasteShortcut} 粘贴）`}
               className="h-8 px-2.5 rounded-lg border text-[12px] flex items-center gap-1.5 cursor-pointer transition-colors"
               style={{
                 borderColor: image ? 'var(--accent)' : 'var(--border)',

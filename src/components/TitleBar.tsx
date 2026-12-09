@@ -47,15 +47,17 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   agentStatus,
   onClickAgentBadge,
 }) => {
+  const isMac = window.fukongdao?.platform === 'darwin';
   const [maximized, setMaximized] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (isMac) return;
     window.fukongdao?.window.isMaximized().then(setMaximized).catch(() => {});
     const off = window.fukongdao?.window.onMaximizedChange(setMaximized);
     return () => off?.();
-  }, []);
+  }, [isMac]);
 
   useEffect(() => {
     if (!themeOpen) return;
@@ -70,7 +72,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
 
   return (
     <header
-      className="drag-region h-10 shrink-0 flex items-center justify-between px-2.5 select-none"
+      className={`drag-region h-10 shrink-0 flex items-center justify-between ${isMac ? 'pl-[76px] pr-2.5' : 'px-2.5'} select-none`}
       style={{
         backgroundColor: 'var(--bg-rail)',
       }}
@@ -212,47 +214,51 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => window.fukongdao?.window.minimize()}
-          aria-label="最小化"
-          className="w-9 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer"
-          style={{ color: 'var(--text-secondary)' }}
-          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover)')}
-          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-        >
-          <Minus className="w-3.5 h-3.5" />
-        </button>
+        {!isMac && (
+          <>
+            <button
+              type="button"
+              onClick={() => window.fukongdao?.window.minimize()}
+              aria-label="最小化"
+              className="w-9 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer"
+              style={{ color: 'var(--text-secondary)' }}
+              onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover)')}
+              onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
 
-        <button
-          type="button"
-          onClick={() => window.fukongdao?.window.toggleMaximize().then(setMaximized)}
-          aria-label={maximized ? '还原' : '最大化'}
-          className="w-9 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer"
-          style={{ color: 'var(--text-secondary)' }}
-          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover)')}
-          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-        >
-          {maximized ? <Copy className="w-3 h-3 rotate-90" /> : <Square className="w-3 h-3" />}
-        </button>
+            <button
+              type="button"
+              onClick={() => window.fukongdao?.window.toggleMaximize().then(setMaximized)}
+              aria-label={maximized ? '还原' : '最大化'}
+              className="w-9 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer"
+              style={{ color: 'var(--text-secondary)' }}
+              onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover)')}
+              onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+            >
+              {maximized ? <Copy className="w-3 h-3 rotate-90" /> : <Square className="w-3 h-3" />}
+            </button>
 
-        <button
-          type="button"
-          onClick={() => window.fukongdao?.window.close()}
-          aria-label="关闭"
-          className="w-9 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer"
-          style={{ color: 'var(--text-secondary)' }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = '#e81123';
-            e.currentTarget.style.color = '#ffffff';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = 'transparent';
-            e.currentTarget.style.color = 'var(--text-secondary)';
-          }}
-        >
-          <X className="w-4 h-4" />
-        </button>
+            <button
+              type="button"
+              onClick={() => window.fukongdao?.window.close()}
+              aria-label="关闭"
+              className="w-9 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer"
+              style={{ color: 'var(--text-secondary)' }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = '#e81123';
+                e.currentTarget.style.color = '#ffffff';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = 'transparent';
+                e.currentTarget.style.color = 'var(--text-secondary)';
+              }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </>
+        )}
       </div>
     </header>
   );

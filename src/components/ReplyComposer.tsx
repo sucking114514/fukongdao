@@ -65,6 +65,9 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
   onSyncKaomoji,
   onSubmit,
 }) => {
+  const isMac = window.fukongdao?.platform === 'darwin';
+  const sendShortcut = isMac ? '⌘+Enter' : 'Ctrl+Enter';
+  const pasteShortcut = isMac ? '⌘+V' : 'Ctrl+V';
   const [content, setContent] = useState(() => draftCache.get(threadId) || '');
   const [title, setTitle] = useState('');
   const [showTitleInput, setShowTitleInput] = useState(false);
@@ -488,14 +491,14 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
           }}
           onPaste={handlePaste}
           onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
               e.preventDefault();
               void handleSend();
             }
           }}
           rows={1}
           maxLength={10000}
-          placeholder={`回复 No.${threadId}… 点楼层串号可直接引用，支持粘贴/拖入图片，Ctrl+Enter 发送`}
+          placeholder={`回复 No.${threadId}… 点楼层串号可直接引用，支持粘贴/拖入图片，${sendShortcut} 发送`}
           className="w-full resize-none bg-transparent outline-none px-3.5 pt-2.5 pb-1.5 text-[13.5px] leading-relaxed select-text transition-[height] duration-150"
           style={{ color: 'var(--text-primary)' }}
         />
@@ -577,7 +580,7 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              title="附加图片（每条限 1 张，也可直接 Ctrl+V 粘贴）"
+              title={`附加图片（每条限 1 张，也可直接 ${pasteShortcut} 粘贴）`}
               className="w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer"
               style={{
                 backgroundColor: image ? 'var(--accent-soft)' : 'transparent',
@@ -733,7 +736,7 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
               type="button"
               onClick={() => void handleSend()}
               disabled={!canSend}
-              title={activeCookie ? '发送回复 (Ctrl+Enter)' : '请先配置饼干'}
+              title={activeCookie ? `发送回复 (${sendShortcut})` : '请先配置饼干'}
               className="w-8 h-8 rounded-full flex items-center justify-center transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
               style={{
                 backgroundColor: canSend ? 'var(--accent)' : 'var(--bg-hover)',

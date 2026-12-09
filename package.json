@@ -1,7 +1,7 @@
 {
   "name": "fukongdao",
   "productName": "浮空岛",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "浮空岛 — 现代桌面端 X岛匿名版客户端",
   "license": "MIT",
   "main": "dist-electron/main.js",
@@ -12,7 +12,10 @@
     "dev:renderer": "vite",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
-    "package:win": "npm run build && node scripts/deploy.mjs"
+    "package:win": "npm run build && node scripts/deploy.mjs",
+    "package:mac": "npm run build && electron-builder --mac --arm64 --x64",
+    "package:mac:arm64": "npm run build && electron-builder --mac --arm64",
+    "package:mac:x64": "npm run build && electron-builder --mac --x64"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
@@ -26,6 +29,7 @@
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.6"

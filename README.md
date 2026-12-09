@@ -2,8 +2,55 @@
 
 专为电脑大屏设计的现代桌面端 **X岛匿名版（`nmbxd1.com`）** 第三方客户端，基于 Electron 33 + Vite 6 + React 18 + TypeScript + Tailwind CSS v4 构建（主进程零外部运行时 npm 依赖）。
 
-- **当前版本**：`v0.3.2`
-- **本地 Agent 控制接口文档**：[agent-bridge.md](agent-bridge.md)
+- **当前版本**：`v0.3.3`
+- **桌面平台**：Windows 10 / 11（便携版）、macOS（Apple Silicon / Intel，DMG 或 ZIP）
+- **本地 Agent 控制接口文档**：[agent-bridge.md](<agent-bridge.md>)
+
+---
+
+## macOS 安装与自动构建
+
+### 选择并安装
+
+在 Apple 菜单中打开「关于本机」，查看芯片或处理器，再到本仓库的 GitHub Releases 下载对应架构的安装包：
+
+| Mac 类型 | 架构 | 下载文件后缀 |
+| --- | --- | --- |
+| Apple Silicon（M 系列芯片） | `arm64` | `mac-arm64.dmg` 或 `mac-arm64.zip` |
+| Intel 处理器 | `x64` | `mac-x64.dmg` 或 `mac-x64.zip` |
+
+打开 DMG 后将「浮空岛」拖入「应用程序」；如果下载的是 ZIP，请先解压，再将「浮空岛」移入「应用程序」。
+
+### 首次打开与 Gatekeeper
+
+CI 安装包使用 ad-hoc 签名，未使用 Apple Developer ID 签名，也未公证。请先确认安装包来自本仓库的官方 Release，再按 [Apple 支持的步骤](https://support.apple.com/zh-cn/102445) 操作：
+
+1. 从「应用程序」尝试打开「浮空岛」。如果收到无法验证开发者或无法检查恶意软件的提示，请关闭提示。
+2. 前往「系统设置 → 隐私与安全性」，在「安全性」区找到「浮空岛」并点「仍要打开」（该按钮通常在尝试打开后一小时内可见）。
+3. 在确认对话框中点「打开」，必要时按系统提示验证身份。无需关闭 Gatekeeper。
+
+### GitHub Actions 手动试跑与标签发布
+
+- **手动试跑**：工作流进入默认分支后，打开仓库的 **Actions → 构建 macOS 安装包 → Run workflow**，选择要构建的分支。完成后在该次运行的 **Artifacts** 中下载所需架构的 DMG 和 ZIP（保留 14 天）。在分支上手动试跑不会创建 GitHub Release。
+- **自动发布**：将版本更新提交后，创建并推送 `v*` 标签；建议标签与 [package.json](<package.json>) 的版本一致，例如 `v0.3.2`。两种架构均构建成功后，流水线会将四个文件附到对应标签的 GitHub Release，并写入中文安装指引。
+- **依赖锁文件**：CI 使用 `npm ci`。变更依赖后，请先运行 `npm install --package-lock-only`，并提交更新后的 [package-lock.json](<package-lock.json>)；否则手动或标签构建都会在安装阶段失败。
+
+在 macOS 上也可以本地打包，产物输出到 `release-mac/`。以下命令默认不使用正式签名；前述 ad-hoc 签名与校验由 CI 执行。
+
+```bash
+npm ci
+npm run package:mac         # Apple Silicon 和 Intel
+npm run package:mac:arm64   # 仅 Apple Silicon
+npm run package:mac:x64     # 仅 Intel
+```
+
+制作干净的 GitHub 发布副本时，在完整开发工作区运行：
+
+```bash
+node scripts/prepare-macos-release.mjs
+```
+
+脚本按白名单重建 `github-release/` 的工作区文件，清除旧副本中的其他内容，但保留已有的顶层 `.git`（目录或文件）。运行前请备份该副本中尚未提交、需要保留的改动。脚本不会创建提交、标签或推送。
 
 ---
 
@@ -36,7 +83,7 @@
 ## 环境要求与开发构建
 
 - Node.js `>= 20`
-- Windows 10 / 11（桌面打包脚本面向 Windows 便携版；`npm start` 亦可在其他桌面平台运行 Electron 开发态）
+- Windows 10 / 11 或 macOS；请在相应平台打包。如无本机 macOS 构建环境，可使用上文的 GitHub Actions。
 
 ```bash
 # 1. 安装依赖

@@ -226,6 +226,7 @@ export interface DraftThreadSignal {
 }
 
 export interface FukongdaoBridge {
+  platform: string;
   window: {
     minimize: () => Promise<void>;
     toggleMaximize: () => Promise<boolean>;
@@ -234,6 +235,7 @@ export interface FukongdaoBridge {
     onMaximizedChange: (cb: (maximized: boolean) => void) => () => void;
   };
   app: {
+    onRefreshView: (cb: () => void) => () => void;
     openExternal: (url: string) => Promise<void>;
     getImageSaveDir: () => Promise<{ currentDir: string; defaultDir: string; isDefault: boolean }>;
     pickImageSaveDir: () => Promise<{
@@ -244,8 +246,14 @@ export interface FukongdaoBridge {
       settings?: AppSettings;
       error?: string;
     }>;
-    openFolder: (dirPath?: string) => Promise<{ ok: boolean; dir?: string; error?: string }>;
-    saveImage: (url: string, suggestedName?: string) => Promise<{ ok: boolean; filePath?: string; canceled?: boolean; error?: string }>;
+    openFolder: (dirPath?: string) => Promise<{ ok: boolean; dir?: string; notice?: string; error?: string }>;
+    saveImage: (url: string, suggestedName?: string) => Promise<{
+      ok: boolean;
+      filePath?: string;
+      canceled?: boolean;
+      notice?: string;
+      error?: string;
+    }>;
     copyImage: (url: string) => Promise<{
       ok: boolean;
       needsCanvasConvert?: boolean;

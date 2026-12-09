@@ -10,6 +10,8 @@ import {
   Share2,
   TriangleAlert,
   UserCheck,
+  UserMinus,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -17,6 +19,7 @@ import type {
   DraftReplySignal,
   FontSizeMode,
   ImageUploadDraft,
+  PoFilterMode,
   PostItem,
   PublicCookie,
 } from '../types/nmb';
@@ -34,7 +37,7 @@ interface ThreadDetailProps {
   replies: PostItem[];
   page: number;
   maxLoadedPage: number;
-  onlyPo: boolean;
+  poFilterMode: PoFilterMode;
   loading: boolean;
   loadingMore: boolean;
   error: string | null;
@@ -60,7 +63,7 @@ interface ThreadDetailProps {
   onOpenCookieModal: () => void;
   onPickKaomojiRecord: (em: string) => void;
   onSyncKaomoji: () => Promise<void>;
-  onToggleOnlyPo: () => void;
+  onCyclePoFilter: () => void;
   onToggleSubscribe: () => void;
   onShareThreadNo: (tid: number) => void;
   onReportPost: (postId: number) => void;
@@ -92,7 +95,7 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
   replies,
   page,
   maxLoadedPage,
-  onlyPo,
+  poFilterMode,
   loading,
   loadingMore,
   error,
@@ -118,7 +121,7 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
   onOpenCookieModal,
   onPickKaomojiRecord,
   onSyncKaomoji,
-  onToggleOnlyPo,
+  onCyclePoFilter,
   onToggleSubscribe,
   onShareThreadNo,
   onReportPost,
@@ -151,7 +154,7 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
     if (!highlightedFloorId) {
       scrollRef.current?.scrollTo({ top: 0 });
     }
-  }, [threadId, page, onlyPo]);
+  }, [threadId, page, poFilterMode]);
 
   useEffect(() => {
     if (!highlightedFloorId) return;
@@ -167,12 +170,16 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
   const totalReplies = thread?.ReplyCount ?? replies.length;
   const totalPages = Math.max(1, Math.ceil(totalReplies / REPLIES_PER_PAGE));
   const hasNextPage = maxLoadedPage < totalPages;
+  const isPoOnly = poFilterMode === 'po-only';
+  const isExcludePo = poFilterMode === 'exclude-po';
 
   const visibleReplies = useMemo(() => {
     const blockedCookieSet = new Set(blockedCookies.map((c) => c.trim().toLowerCase()).filter(Boolean));
     const keywords = blockedKeywords.map((k) => k.trim().toLowerCase()).filter(Boolean);
+    const poHash = thread?.user_hash?.trim();
     return replies.filter((r) => {
       if (hideTips && isTipsPost(r.id, r.user_hash)) return false;
+      if (isExcludePo && poHash && r.user_hash === poHash) return false;
       if (r.user_hash && blockedCookieSet.has(r.user_hash.toLowerCase())) return false;
       if (keywords.length > 0) {
         const plain = `${r.title || ''} ${stripTagsInline(r.content)}`.toLowerCase();
@@ -180,7 +187,7 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
       }
       return true;
     });
-  }, [replies, hideTips, blockedCookies, blockedKeywords]);
+  }, [replies, hideTips, isExcludePo, thread?.user_hash, blockedCookies, blockedKeywords]);
 
   const handlePageSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -257,17 +264,31 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={onToggleOnlyPo}
-            title="切换只看 PO 主"
+            data-testid="po-filter-btn"
+            data-po-filter={poFilterMode}
+            onClick={onCyclePoFilter}
+            title={
+              isPoOnly
+                ? '当前：只看 PO 主回复（点击切换为不看 PO）'
+                : isExcludePo
+                  ? '当前：不看 PO 主回复（点击恢复显示所有回复）'
+                  : '当前：显示所有回复（点击切换为只看 PO）'
+            }
             className="h-7 px-2 rounded-lg text-[11.5px] font-medium flex items-center gap-1 transition-colors cursor-pointer border"
             style={{
-              backgroundColor: onlyPo ? 'var(--accent-soft)' : 'transparent',
-              borderColor: onlyPo ? 'var(--accent)' : 'var(--border)',
-              color: onlyPo ? 'var(--accent-text)' : 'var(--text-secondary)',
+              backgroundColor: poFilterMode !== 'all' ? 'var(--accent-soft)' : 'transparent',
+              borderColor: poFilterMode !== 'all' ? 'var(--accent)' : 'var(--border)',
+              color: poFilterMode !== 'all' ? 'var(--accent-text)' : 'var(--text-secondary)',
             }}
           >
-            <UserCheck className="w-3.5 h-3.5" />
-            <span>只看PO</span>
+            {isPoOnly ? (
+              <UserCheck className="w-3.5 h-3.5" />
+            ) : isExcludePo ? (
+              <UserMinus className="w-3.5 h-3.5" />
+            ) : (
+              <Users className="w-3.5 h-3.5" />
+            )}
+            <span>{isPoOnly ? '只看PO' : isExcludePo ? '不看PO' : '全部回复'}</span>
           </button>
 
           <button
@@ -430,7 +451,13 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
         {thread && (
           <div className="flex items-center justify-between gap-2 px-1 py-1">
             <div className="flex items-center gap-2 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-              <span>{onlyPo ? '仅显示 PO 主回复' : `全部回复 (${totalReplies})`}</span>
+              <span>
+                {isPoOnly
+                  ? '仅显示 PO 主回复'
+                  : isExcludePo
+                    ? `不看 PO 回复（当前显示 ${visibleReplies.length} 条）`
+                    : `全部回复 (${totalReplies})`}
+              </span>
               {totalPages > 1 && (
                 <span className="font-mono-num">
                   · 第 {page === maxLoadedPage ? page : `${page}-${maxLoadedPage}`} / {totalPages} 页
@@ -438,7 +465,7 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
               )}
             </div>
 
-            {totalPages > 1 && !onlyPo && (
+            {totalPages > 1 && !isPoOnly && (
               <form onSubmit={handlePageSubmit} className="flex items-center gap-1">
                 <button
                   type="button"
@@ -523,12 +550,16 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
 
         {thread && !loading && visibleReplies.length === 0 && (
           <div className="py-10 text-center text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
-            {onlyPo ? 'PO 主本页暂无其他回复' : '暂无回复，在下方发第一条吧'}
+            {isPoOnly
+              ? 'PO 主本页暂无其他回复'
+              : isExcludePo
+                ? '本页暂无其他岛民回复'
+                : '暂无回复，在下方发第一条吧'}
           </div>
         )}
 
         {/* Load next page inline */}
-        {thread && !onlyPo && hasNextPage && (
+        {thread && !isPoOnly && hasNextPage && (
           <div className="pt-1 pb-2 flex justify-center">
             <button
               type="button"
@@ -551,7 +582,7 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
           </div>
         )}
 
-        {thread && onlyPo && replies.length >= REPLIES_PER_PAGE && (
+        {thread && isPoOnly && replies.length >= REPLIES_PER_PAGE && (
           <div className="pt-1 pb-2 flex justify-center">
             <button
               type="button"

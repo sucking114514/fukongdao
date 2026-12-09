@@ -16,6 +16,7 @@ import type {
   MyReplyRecord,
   MyThreadRecord,
   NavTarget,
+  PoFilterMode,
   PostItem,
   PublicCookie,
   ResolvedTheme,
@@ -116,7 +117,7 @@ export default function App() {
   const [detailReplies, setDetailReplies] = useState<PostItem[]>([]);
   const [detailPage, setDetailPage] = useState(1);
   const [detailMaxPage, setDetailMaxPage] = useState(1);
-  const [onlyPo, setOnlyPo] = useState(false);
+  const [poFilterMode, setPoFilterMode] = useState<PoFilterMode>('all');
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailLoadingMore, setDetailLoadingMore] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -508,7 +509,7 @@ export default function App() {
     (tid: number, preview?: PostItem, opts?: { page?: number; highlightId?: number }) => {
       const targetPage = opts?.page && opts.page > 0 ? opts.page : 1;
       setSelectedThreadId(tid);
-      setOnlyPo(false);
+      setPoFilterMode('all');
       setHighlightedFloorId(null);
       setRefPreview(null);
       if (!preview) {
@@ -535,7 +536,7 @@ export default function App() {
           void fetchList(activeNav, 1, false);
         }
         if (selectedThreadId !== null) {
-          void fetchDetail(selectedThreadId, detailPage, onlyPo, false);
+          void fetchDetail(selectedThreadId, detailPage, poFilterMode === 'po-only', false);
         }
       }
     };
@@ -550,7 +551,7 @@ export default function App() {
     selectedThreadId,
     activeNav,
     detailPage,
-    onlyPo,
+    poFilterMode,
     fetchList,
     fetchDetail,
   ]);
@@ -564,7 +565,7 @@ export default function App() {
     detailThread,
     detailReplies,
     detailPage,
-    onlyPo,
+    poFilterMode,
     threads,
     timelines,
     forumGroups,
@@ -577,7 +578,7 @@ export default function App() {
     detailThread,
     detailReplies,
     detailPage,
-    onlyPo,
+    poFilterMode,
     threads,
     timelines,
     forumGroups,
@@ -603,7 +604,8 @@ export default function App() {
               fontSize: s.settings.fontSize,
               selectedThreadId: s.selectedThreadId,
               detailPage: s.selectedThreadId ? s.detailPage : null,
-              onlyPo: s.selectedThreadId ? s.onlyPo : false,
+              onlyPo: s.selectedThreadId ? s.poFilterMode === 'po-only' : false,
+              poFilterMode: s.selectedThreadId ? s.poFilterMode : 'all',
               loadedThreadCount: s.threads.length,
               loadedReplyCount: s.detailReplies.length,
             });
@@ -631,7 +633,8 @@ export default function App() {
             }
             replyOk({
               page: s.detailPage,
-              onlyPo: s.onlyPo,
+              onlyPo: s.poFilterMode === 'po-only',
+              poFilterMode: s.poFilterMode,
               thread: {
                 id: s.detailThread.id,
                 fid: s.detailThread.fid,
@@ -728,19 +731,26 @@ export default function App() {
               replyErr('No thread is currently open');
               return;
             }
-            void fetchDetail(s.selectedThreadId, Math.max(1, Number(p.page || 1)), s.onlyPo, false);
+            void fetchDetail(s.selectedThreadId, Math.max(1, Number(p.page || 1)), s.poFilterMode === 'po-only', false);
             replyOk({ id: s.selectedThreadId, page: Math.max(1, Number(p.page || 1)) });
             return;
 
-          case 'set-only-po':
+          case 'set-only-po': {
             if (!s.selectedThreadId) {
               replyErr('No thread is currently open');
               return;
             }
-            setOnlyPo(Boolean(p.onlyPo));
-            void fetchDetail(s.selectedThreadId, 1, Boolean(p.onlyPo), false);
-            replyOk({ id: s.selectedThreadId, onlyPo: Boolean(p.onlyPo) });
+            const nextMode: PoFilterMode =
+              p.mode === 'all' || p.mode === 'po-only' || p.mode === 'exclude-po'
+                ? p.mode
+                : Boolean(p.onlyPo)
+                  ? 'po-only'
+                  : 'all';
+            setPoFilterMode(nextMode);
+            void fetchDetail(s.selectedThreadId, 1, nextMode === 'po-only', false);
+            replyOk({ id: s.selectedThreadId, onlyPo: nextMode === 'po-only', poFilterMode: nextMode });
             return;
+          }
 
           case 'set-theme':
             updateSettings({ theme: p.theme as ThemeMode });
@@ -1025,7 +1035,7 @@ export default function App() {
             snippet: payload.content.trim(),
           };
 
-          void fetchDetail(selectedThreadId, lastPage, onlyPo, false);
+          void fetchDetail(selectedThreadId, lastPage, poFilterMode === 'po-only', false);
         }
         return res;
       } catch (err) {
@@ -1034,7 +1044,7 @@ export default function App() {
         return { ok: false, message };
       }
     },
-    [selectedThreadId, cookies, activeCookieId, detailThread, forumNameMap, onlyPo, fetchDetail, notify],
+    [selectedThreadId, cookies, activeCookieId, detailThread, forumNameMap, poFilterMode, fetchDetail, notify],
   );
 
   const handleSubmitNewThread = useCallback(
@@ -1381,7 +1391,7 @@ export default function App() {
             replies={detailReplies}
             page={detailPage}
             maxLoadedPage={detailMaxPage}
-            onlyPo={onlyPo}
+            poFilterMode={poFilterMode}
             loading={detailLoading}
             loadingMore={detailLoadingMore}
             error={detailError}
@@ -1407,17 +1417,22 @@ export default function App() {
             onOpenCookieModal={() => setCookieModalOpen(true)}
             onPickKaomojiRecord={handlePickKaomojiRecord}
             onSyncKaomoji={handleSyncKaomoji}
-            onToggleOnlyPo={() => {
-              const next = !onlyPo;
-              setOnlyPo(next);
-              void fetchDetail(selectedThreadId, 1, next, false);
+            onCyclePoFilter={() => {
+              const next: PoFilterMode =
+                poFilterMode === 'all' ? 'po-only' : poFilterMode === 'po-only' ? 'exclude-po' : 'all';
+              const prevWasPoOnly = poFilterMode === 'po-only';
+              const nextIsPoOnly = next === 'po-only';
+              setPoFilterMode(next);
+              if (prevWasPoOnly !== nextIsPoOnly) {
+                void fetchDetail(selectedThreadId, 1, nextIsPoOnly, false);
+              }
             }}
             onToggleSubscribe={() => void handleToggleSubscribe()}
             onShareThreadNo={handleShareThreadNo}
             onReportPost={handleOpenReport}
-            onRefresh={() => void fetchDetail(selectedThreadId, detailPage, onlyPo, false)}
-            onJumpPage={(p) => void fetchDetail(selectedThreadId, p, onlyPo, false)}
-            onLoadNextPage={() => void fetchDetail(selectedThreadId, detailMaxPage + 1, onlyPo, true)}
+            onRefresh={() => void fetchDetail(selectedThreadId, detailPage, poFilterMode === 'po-only', false)}
+            onJumpPage={(p) => void fetchDetail(selectedThreadId, p, poFilterMode === 'po-only', false)}
+            onLoadNextPage={() => void fetchDetail(selectedThreadId, detailMaxPage + 1, poFilterMode === 'po-only', true)}
             onQuoteNo={(no) => {
               setQuoteSignal({ id: no, seq: ++quoteSeqRef.current });
             }}

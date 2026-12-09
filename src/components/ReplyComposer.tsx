@@ -7,6 +7,8 @@ import {
   Heading,
   Image as ImageIcon,
   Loader2,
+  Maximize2,
+  Minimize2,
   Plus,
   Smile,
   X,
@@ -73,6 +75,7 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
   const [kaomojiOpen, setKaomojiOpen] = useState(false);
   const [syntaxOpen, setSyntaxOpen] = useState(false);
   const [draftsOpen, setDraftsOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -94,6 +97,7 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
       setKaomojiOpen(false);
       setSyntaxOpen(false);
       setDraftsOpen(false);
+      setExpanded(false);
     }
   }, [threadId]);
 
@@ -107,11 +111,22 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
   }, [defaultWatermark]);
 
   useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(180, Math.max(44, el.scrollHeight))}px`;
-  }, [content]);
+    const syncHeight = () => {
+      const el = textareaRef.current;
+      if (!el) return;
+      if (expanded) {
+        const targetHeight = Math.max(260, Math.min(440, Math.round(window.innerHeight * 0.42)));
+        el.style.height = `${targetHeight}px`;
+      } else {
+        el.style.height = 'auto';
+        el.style.height = `${Math.min(180, Math.max(44, el.scrollHeight))}px`;
+      }
+    };
+    syncHeight();
+    if (!expanded) return;
+    window.addEventListener('resize', syncHeight);
+    return () => window.removeEventListener('resize', syncHeight);
+  }, [content, expanded]);
 
   // Insert >>No.xxxx when user clicks a floor number
   useEffect(() => {
@@ -318,6 +333,7 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
         setShowTitleInput(false);
         setImage(null);
         setInlineErr(null);
+        setExpanded(false);
       } else {
         setInlineErr(res.message || '回复发送失败');
       }
@@ -480,7 +496,7 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
           rows={1}
           maxLength={10000}
           placeholder={`回复 No.${threadId}… 点楼层串号可直接引用，支持粘贴/拖入图片，Ctrl+Enter 发送`}
-          className="w-full resize-none bg-transparent outline-none px-3.5 pt-2.5 pb-1.5 text-[13.5px] leading-relaxed select-text"
+          className="w-full resize-none bg-transparent outline-none px-3.5 pt-2.5 pb-1.5 text-[13.5px] leading-relaxed select-text transition-[height] duration-150"
           style={{ color: 'var(--text-primary)' }}
         />
 
@@ -679,6 +695,31 @@ export const ReplyComposer: React.FC<ReplyComposerProps> = ({
                   style={{ backgroundColor: 'var(--accent)' }}
                 />
               )}
+            </button>
+
+            {/* Expand/collapse reply editor height (#26) */}
+            <button
+              type="button"
+              data-testid="reply-expand-btn"
+              aria-pressed={expanded}
+              onClick={() => {
+                setExpanded((v) => !v);
+                requestAnimationFrame(() => textareaRef.current?.focus());
+              }}
+              title={expanded ? '收起回复区' : '放大回复区（便于撰写大段文字）'}
+              className="w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer"
+              style={{
+                backgroundColor: expanded ? 'var(--accent-soft)' : 'transparent',
+                color: expanded ? 'var(--accent-text)' : 'var(--text-secondary)',
+              }}
+              onMouseEnter={(e) => {
+                if (!expanded) e.currentTarget.style.backgroundColor = 'var(--bg-hover)';
+              }}
+              onMouseLeave={(e) => {
+                if (!expanded) e.currentTarget.style.backgroundColor = 'transparent';
+              }}
+            >
+              {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             </button>
           </div>
 

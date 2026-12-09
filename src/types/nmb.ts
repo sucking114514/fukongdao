@@ -2,6 +2,7 @@ export type ThemeMode = 'light' | 'dark' | 'system' | 'green' | 'sepia';
 export type ResolvedTheme = 'light' | 'dark' | 'green' | 'sepia';
 export type FontSizeMode = 'sm' | 'md' | 'lg';
 export type FeedWatchMode = 'all' | 'po';
+export type PoFilterMode = 'all' | 'po-only' | 'exclude-po';
 
 export interface ForumItem {
   id: string;
@@ -59,7 +60,7 @@ export interface PostItem {
 export interface PublicCookie {
   id: string;
   label: string;
-  /** Official 7-char short cookie name from Xdao /Member (e.g. AbC12dE) */
+  /** Official 7-char short cookie name from Xdao /Member (e.g. HGgnEEu) */
   cookieName: string;
   /** Optional custom special name assigned by user; empty => render "🍪" + cookieName */
   customLabel: string;

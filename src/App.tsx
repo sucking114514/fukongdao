@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { X } from 'lucide-react';
 import { OFFICIAL_KAOMOJI } from './data/kaomoji';
 import type {
@@ -19,12 +20,14 @@ import type {
   PoFilterMode,
   PostItem,
   PublicCookie,
+  ReadingPosition,
+  ReadingProgressEntry,
   ResolvedTheme,
   ThemeMode,
   TimelineItem,
   ToastMessage,
 } from './types/nmb';
-import { getForumDisplayName, stripHtmlToText, stripTagsInline } from './utils/format';
+import { getForumDisplayName, isTipsPost, stripHtmlToText, stripTagsInline } from './utils/format';
 import { ConfirmDialogConfig, ConfirmModal } from './components/ConfirmModal';
 import { CookieModal } from './components/CookieModal';
 import { ImageLightbox, LightboxImage } from './components/ImageLightbox';
@@ -32,11 +35,29 @@ import { DUTY_ROOM_FID, NewThreadModal } from './components/NewThreadModal';
 import { RefPopover, RefPreviewState } from './components/RefPopover';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
-import { ThreadDetail } from './components/ThreadDetail';
+import { REPLIES_PER_PAGE, ThreadDetail } from './components/ThreadDetail';
+import type { DetailPosition, PageDirection, PageLoad } from './components/ThreadDetail';
 import { ThreadList } from './components/ThreadList';
 import { TitleBar } from './components/TitleBar';
 
 const FEED_PAGE_SIZE = 10;
+
+const EMPTY_DETAIL_REPLIES = {
+  replies: [] as PostItem[],
+  replyPageMap: {} as Record<number, number>,
+  minLoadedPage: 1,
+  maxLoadedPage: 1,
+  poHasNextPage: false,
+};
+
+type DetailLoadOptions =
+  | {
+      direction?: undefined;
+      preview?: PostItem;
+      position?: DetailPosition;
+      recordVisit?: boolean;
+    }
+  | { direction: PageDirection; beforePrepend?: () => void };
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
@@ -114,14 +135,15 @@ export default function App() {
   // Right split pane (thread detail) state
   const [selectedThreadId, setSelectedThreadId] = useState<number | null>(null);
   const [detailThread, setDetailThread] = useState<PostItem | null>(null);
-  const [detailReplies, setDetailReplies] = useState<PostItem[]>([]);
+  const [detailRange, setDetailRange] = useState(EMPTY_DETAIL_REPLIES);
+  const { replies: detailReplies } = detailRange;
   const [detailPage, setDetailPage] = useState(1);
-  const [detailMaxPage, setDetailMaxPage] = useState(1);
   const [poFilterMode, setPoFilterMode] = useState<PoFilterMode>('all');
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailLoadingMore, setDetailLoadingMore] = useState(false);
+  const [detailLoadingMore, setDetailLoadingMore] = useState<PageLoad | null>(null);
+  const [detailPageErrors, setDetailPageErrors] = useState<Partial<Record<PageDirection, number>>>({});
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [highlightedFloorId, setHighlightedFloorId] = useState<number | null>(null);
+  const [detailPosition, setDetailPosition] = useState<DetailPosition | null>(null);
   const [quoteSignal, setQuoteSignal] = useState<{ id: number; seq: number } | null>(null);
   const [draftReplySignal, setDraftReplySignal] = useState<DraftReplySignal | null>(null);
   const [draftThreadSignal, setDraftThreadSignal] = useState<DraftThreadSignal | null>(null);
@@ -144,6 +166,12 @@ export default function App() {
   const refReqSeqRef = useRef(0);
   const listReqSeqRef = useRef(0);
   const detailReqSeqRef = useRef(0);
+  const activeDetailIdRef = useRef<number | null>(null);
+  const detailBusyRef = useRef(false);
+  const detailRetryRef = useRef<{ page: number; isPoOnly: boolean; options: DetailLoadOptions } | null>(null);
+  const readingProgressRef = useRef<Record<string, ReadingProgressEntry> | null>(null);
+  const readingProgressLoadRef = useRef<Promise<void> | null>(null);
+  const pendingReadingProgressRef = useRef<Record<string, ReadingPosition>>({});
   const resizingRef = useRef(false);
   const pendingReplyMatchRef = useRef<{
     recordId: string;
@@ -172,6 +200,38 @@ export default function App() {
     },
     [],
   );
+
+  const loadReadingProgress = useCallback(() => {
+    readingProgressLoadRef.current ??= window.fukongdao.readingProgress.getAll()
+      .then((entries) => { readingProgressRef.current = entries; })
+      .catch((err) => {
+        console.error('Failed to load reading progress:', err);
+        readingProgressRef.current = {};
+      });
+    return readingProgressLoadRef.current;
+  }, []);
+
+  const saveReadingProgress = useCallback((position: ReadingPosition) => {
+    const { threadId, page, floorId } = position;
+    const pending = pendingReadingProgressRef.current;
+    const latest = pending[threadId] ?? readingProgressRef.current?.[threadId];
+    if (latest?.page === page && latest.floorId === floorId) return;
+    pending[threadId] = position;
+    window.fukongdao.readingProgress.save(position)
+      .then(({ entry, evictedThreadId }) => {
+        const entries = readingProgressRef.current ??= {};
+        entries[threadId] = entry;
+        if (evictedThreadId !== undefined) delete entries[evictedThreadId];
+      })
+      .catch((err) => console.error('Failed to save reading progress:', err))
+      .finally(() => {
+        if (pending[threadId] === position) delete pending[threadId];
+      });
+  }, []);
+
+  const handleReadingRestored = useCallback(() => {
+    notify('info', '已跳转至上次阅读位置', undefined, 5000);
+  }, [notify]);
 
   // Watch system dark mode
   useEffect(() => {
@@ -218,6 +278,7 @@ export default function App() {
   // Initial bootstrap + subscribe to background watcher & agent status events
   useEffect(() => {
     let cancelled = false;
+    void loadReadingProgress();
     async function init() {
       try {
         const [savedSettings, cookieState, uuid, subIds, watchMap, fStatus, aStatus, myPosts, hist, savedDrafts] =
@@ -299,7 +360,7 @@ export default function App() {
       offWatch();
       offAgent();
     };
-  }, [notify]);
+  }, [loadReadingProgress, notify]);
 
   // Fetch center thread list
   const fetchList = useCallback(async (nav: NavTarget, targetPage: number, append: boolean) => {
@@ -382,20 +443,20 @@ export default function App() {
       tid: number,
       targetPage: number,
       isPoOnly: boolean,
-      append: boolean,
-      preview?: PostItem,
-      highlightId?: number,
+      options: DetailLoadOptions = {},
     ) => {
+      const { direction } = options;
+      if (tid !== activeDetailIdRef.current || (direction && detailBusyRef.current)) return;
       const reqId = ++detailReqSeqRef.current;
-      if (append) {
-        setDetailLoadingMore(true);
+      detailBusyRef.current = true;
+      if (direction) {
+        setDetailLoadingMore({ direction, page: targetPage });
+        setDetailPageErrors((prev) => ({ ...prev, [direction]: undefined }));
       } else {
         setDetailLoading(true);
+        setDetailLoadingMore(null);
         setDetailError(null);
-        if (preview) {
-          setDetailThread(preview);
-          setDetailReplies([]);
-        }
+        detailRetryRef.current = null;
       }
 
       try {
@@ -404,25 +465,43 @@ export default function App() {
           : await window.fukongdao.api.getThread(tid, targetPage);
         if (reqId !== detailReqSeqRef.current) return;
 
-        setDetailThread(data);
         const incoming = Array.isArray(data.Replies) ? data.Replies : [];
+        const poHasNextPage = isPoOnly &&
+          incoming.filter((reply) => !isTipsPost(reply.id, reply.user_hash)).length >= REPLIES_PER_PAGE;
+        const updateRange = () => {
+          setDetailThread(data);
+          setDetailRange((prev) => {
+            const replyPageMap = direction ? { ...prev.replyPageMap } : {};
+            const added = incoming.filter((reply) => {
+              if (replyPageMap[reply.id] !== undefined) return false;
+              replyPageMap[reply.id] = targetPage;
+              return true;
+            });
+            return {
+              replyPageMap,
+              replies: direction === 'next'
+                ? [...prev.replies, ...added]
+                : direction === 'previous' ? [...added, ...prev.replies] : added,
+              minLoadedPage: direction === 'next' ? prev.minLoadedPage : targetPage,
+              maxLoadedPage: direction === 'previous' ? prev.maxLoadedPage : targetPage,
+              poHasNextPage,
+            };
+          });
+        };
 
-        if (append) {
-          setDetailMaxPage(targetPage);
-          setDetailReplies((prev) => {
-            const seen = new Set(prev.map((r) => r.id));
-            return [...prev, ...incoming.filter((r) => !seen.has(r.id))];
+        if (direction === 'previous') {
+          // Measure just before the commit so a scroll during the request is also preserved.
+          flushSync(() => {
+            options.beforePrepend?.();
+            updateRange();
           });
         } else {
-          setDetailPage(targetPage);
-          setDetailMaxPage(targetPage);
-          setDetailReplies(incoming);
+          updateRange();
         }
-
-        if (highlightId) {
-          setHighlightedFloorId(null);
-          requestAnimationFrame(() => setHighlightedFloorId(highlightId));
-          window.setTimeout(() => setHighlightedFloorId(null), 1800);
+        if (!direction) {
+          setDetailPage(targetPage);
+          setDetailPageErrors({});
+          setDetailPosition(options.position ?? { atReplies: targetPage > 1 });
         }
 
         // Sync fresh ReplyCount back into center list, myThreads, and mark subscribed thread as read (#10 & #15)
@@ -472,9 +551,8 @@ export default function App() {
           }
         }
 
-        // Record browsing history on page 1 open
-        if (!append && targetPage === 1 && data.id) {
-          const fid = Number(data.fid || preview?.fid || 0);
+        if (!direction && (options.recordVisit || targetPage === 1) && data.id) {
+          const fid = Number(data.fid || options.preview?.fid || 0);
           const fName = forumNameMap.get(fid) || (fid ? `版块 #${fid}` : '');
           window.fukongdao.store
             .pushHistory({
@@ -494,11 +572,17 @@ export default function App() {
         }
       } catch (err) {
         if (reqId !== detailReqSeqRef.current) return;
-        setDetailError(err instanceof Error ? err.message : String(err));
+        if (direction) {
+          setDetailPageErrors((prev) => ({ ...prev, [direction]: targetPage }));
+        } else {
+          detailRetryRef.current = { page: targetPage, isPoOnly, options };
+          setDetailError(err instanceof Error ? err.message : String(err));
+        }
       } finally {
         if (reqId === detailReqSeqRef.current) {
+          detailBusyRef.current = false;
           setDetailLoading(false);
-          setDetailLoadingMore(false);
+          setDetailLoadingMore(null);
         }
       }
     },
@@ -507,28 +591,82 @@ export default function App() {
 
   const handleSelectThread = useCallback(
     (tid: number, preview?: PostItem, opts?: { page?: number; highlightId?: number }) => {
-      const targetPage = opts?.page && opts.page > 0 ? opts.page : 1;
+      const selection = ++detailReqSeqRef.current;
+      activeDetailIdRef.current = tid;
+      detailBusyRef.current = true;
       setSelectedThreadId(tid);
       setPoFilterMode('all');
-      setHighlightedFloorId(null);
+      setDetailThread(preview ?? null);
+      setDetailRange(EMPTY_DETAIL_REPLIES);
+      setDetailPosition(null);
+      setDetailPage(1);
+      setDetailPageErrors({});
+      setDetailLoading(true);
+      setDetailLoadingMore(null);
+      setDetailError(null);
+      detailRetryRef.current = null;
       setRefPreview(null);
-      if (!preview) {
-        setDetailThread(null);
-        setDetailReplies([]);
+
+      const allowRestore = opts?.page === undefined && opts?.highlightId === undefined;
+      const open = () => {
+        if (selection !== detailReqSeqRef.current) return;
+        const saved = allowRestore
+          ? pendingReadingProgressRef.current[tid] ?? readingProgressRef.current?.[tid]
+          : undefined;
+        const restored = Boolean(saved && (saved.page > 1 || saved.floorId !== tid));
+        const targetPage = restored && saved ? saved.page : Math.max(1, opts?.page || 1);
+        setDetailPage(targetPage);
+        void fetchDetail(tid, targetPage, false, {
+          preview,
+          recordVisit: true,
+          position: {
+            floorId: restored ? saved?.floorId : opts?.highlightId,
+            atReplies: restored || targetPage > 1 || opts?.highlightId !== undefined,
+            restored,
+          },
+        });
+      };
+      if (allowRestore && !readingProgressRef.current) {
+        void loadReadingProgress().then(open);
+      } else {
+        open();
       }
-      void fetchDetail(tid, targetPage, false, false, preview, opts?.highlightId);
     },
-    [fetchDetail],
+    [fetchDetail, loadReadingProgress],
   );
+
+  const handleCloseThread = useCallback(() => {
+    ++detailReqSeqRef.current;
+    activeDetailIdRef.current = null;
+    detailBusyRef.current = false;
+    detailRetryRef.current = null;
+    setSelectedThreadId(null);
+    setRefPreview(null);
+  }, []);
+
+  const handleRefreshDetail = useCallback(() => {
+    if (selectedThreadId === null || detailLoading) return;
+    const retry = detailRetryRef.current;
+    void fetchDetail(
+      selectedThreadId,
+      retry?.page ?? detailPage,
+      retry?.isPoOnly ?? (poFilterMode === 'po-only'),
+      retry?.options,
+    );
+  }, [selectedThreadId, detailLoading, detailPage, poFilterMode, fetchDetail]);
+
+  const handleLoadAdjacentPage = useCallback((direction: PageDirection, beforePrepend?: () => void) => {
+    if (selectedThreadId === null) return;
+    const page = direction === 'previous' ? detailRange.minLoadedPage - 1 : detailRange.maxLoadedPage + 1;
+    void fetchDetail(selectedThreadId, page, poFilterMode === 'po-only', { direction, beforePrepend });
+  }, [selectedThreadId, detailRange.minLoadedPage, detailRange.maxLoadedPage, poFilterMode, fetchDetail]);
 
   const refreshView = useCallback(() => {
     if (activeNav.kind !== 'history' && activeNav.kind !== 'myposts') {
       void fetchList(activeNav, 1, false);
     }
-    if (selectedThreadId !== null) {
-      void fetchDetail(selectedThreadId, detailPage, poFilterMode === 'po-only', false);
-    }
-  }, [activeNav, selectedThreadId, detailPage, poFilterMode, fetchList, fetchDetail]);
+    handleRefreshDetail();
+  }, [activeNav, fetchList, handleRefreshDetail]);
 
   useEffect(() => window.fukongdao?.app.onRefreshView(refreshView), [refreshView]);
 
@@ -536,10 +674,10 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         if (lightboxImage || newThreadOpen || cookieModalOpen || settingsModalOpen || confirmConfig) return;
         if (selectedThreadId !== null) {
-          setSelectedThreadId(null);
-          setRefPreview(null);
+          handleCloseThread();
         }
       } else if (e.key === 'F5') {
         e.preventDefault();
@@ -548,7 +686,16 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [lightboxImage, newThreadOpen, cookieModalOpen, settingsModalOpen, confirmConfig, selectedThreadId, refreshView]);
+  }, [
+    lightboxImage,
+    newThreadOpen,
+    cookieModalOpen,
+    settingsModalOpen,
+    confirmConfig,
+    selectedThreadId,
+    handleCloseThread,
+    refreshView,
+  ]);
 
   // Agent Bridge renderer RPC listener (#11 — read / navigate / draft-only, NEVER auto-submits)
   const latestStateRef = useRef({
@@ -715,8 +862,7 @@ export default function App() {
           }
 
           case 'close-thread':
-            setSelectedThreadId(null);
-            setRefPreview(null);
+            handleCloseThread();
             replyOk({ closed: true });
             return;
 
@@ -725,7 +871,9 @@ export default function App() {
               replyErr('No thread is currently open');
               return;
             }
-            void fetchDetail(s.selectedThreadId, Math.max(1, Number(p.page || 1)), s.poFilterMode === 'po-only', false);
+            void fetchDetail(s.selectedThreadId, Math.max(1, Number(p.page || 1)), s.poFilterMode === 'po-only', {
+              position: { atReplies: true },
+            });
             replyOk({ id: s.selectedThreadId, page: Math.max(1, Number(p.page || 1)) });
             return;
 
@@ -741,7 +889,7 @@ export default function App() {
                   ? 'po-only'
                   : 'all';
             setPoFilterMode(nextMode);
-            void fetchDetail(s.selectedThreadId, 1, nextMode === 'po-only', false);
+            void fetchDetail(s.selectedThreadId, 1, nextMode === 'po-only');
             replyOk({ id: s.selectedThreadId, onlyPo: nextMode === 'po-only', poFilterMode: nextMode });
             return;
           }
@@ -789,7 +937,7 @@ export default function App() {
       }
     });
     return () => off();
-  }, [fetchDetail, handleSelectThread, updateSettings]);
+  }, [fetchDetail, handleCloseThread, handleSelectThread, updateSettings]);
 
   // Right split pane drag-to-resize
   const handleStartResize = useCallback(
@@ -876,9 +1024,7 @@ export default function App() {
       setRefPreview(null);
       const inCurrent = detailThread?.id === refId || detailReplies.some((r) => r.id === refId);
       if (inCurrent) {
-        setHighlightedFloorId(null);
-        requestAnimationFrame(() => setHighlightedFloorId(refId));
-        window.setTimeout(() => setHighlightedFloorId(null), 1600);
+        setDetailPosition({ floorId: refId });
         return;
       }
       handleSelectThread(refId);
@@ -1001,7 +1147,7 @@ export default function App() {
         if (res.ok) {
           const usedCookie = cookies.find((c) => c.id === (payload.cookieId || activeCookieId));
           const nextCount = (detailThread?.ReplyCount ?? 0) + 1;
-          const lastPage = Math.max(1, Math.ceil(nextCount / 19));
+          const lastPage = Math.max(1, Math.ceil(nextCount / REPLIES_PER_PAGE));
           const fid = Number(detailThread?.fid || 0);
           const fName = fid > 0 ? forumNameMap.get(fid) || `版块 #${fid}` : '';
 
@@ -1029,7 +1175,7 @@ export default function App() {
             snippet: payload.content.trim(),
           };
 
-          void fetchDetail(selectedThreadId, lastPage, poFilterMode === 'po-only', false);
+          void fetchDetail(selectedThreadId, lastPage, poFilterMode === 'po-only');
         }
         return res;
       } catch (err) {
@@ -1382,14 +1528,14 @@ export default function App() {
             width={detailWidth}
             onStartResize={handleStartResize}
             thread={detailThread}
-            replies={detailReplies}
+            {...detailRange}
             page={detailPage}
-            maxLoadedPage={detailMaxPage}
             poFilterMode={poFilterMode}
             loading={detailLoading}
             loadingMore={detailLoadingMore}
+            pageErrors={detailPageErrors}
             error={detailError}
-            highlightedFloorId={highlightedFloorId}
+            position={detailPosition}
             isSubscribed={subscribedSet.has(selectedThreadId)}
             forumName={detailForumName}
             cdnBase={cdnBase}
@@ -1418,15 +1564,18 @@ export default function App() {
               const nextIsPoOnly = next === 'po-only';
               setPoFilterMode(next);
               if (prevWasPoOnly !== nextIsPoOnly) {
-                void fetchDetail(selectedThreadId, 1, nextIsPoOnly, false);
+                void fetchDetail(selectedThreadId, 1, nextIsPoOnly);
               }
             }}
             onToggleSubscribe={() => void handleToggleSubscribe()}
             onShareThreadNo={handleShareThreadNo}
             onReportPost={handleOpenReport}
-            onRefresh={() => void fetchDetail(selectedThreadId, detailPage, poFilterMode === 'po-only', false)}
-            onJumpPage={(p) => void fetchDetail(selectedThreadId, p, poFilterMode === 'po-only', false)}
-            onLoadNextPage={() => void fetchDetail(selectedThreadId, detailMaxPage + 1, poFilterMode === 'po-only', true)}
+            onRefresh={handleRefreshDetail}
+            onJumpPage={(p) => void fetchDetail(selectedThreadId, p, false, { position: { atReplies: true } })}
+            onLoadPage={handleLoadAdjacentPage}
+            onReadingPageChange={setDetailPage}
+            onSaveReadingProgress={saveReadingProgress}
+            onReadingRestored={handleReadingRestored}
             onQuoteNo={(no) => {
               setQuoteSignal({ id: no, seq: ++quoteSeqRef.current });
             }}
@@ -1437,10 +1586,7 @@ export default function App() {
             onRefLeave={handleRefLeave}
             onOpenThread={(tid) => handleSelectThread(tid)}
             onBlockCookie={handleRequestBlockCookie}
-            onClose={() => {
-              setSelectedThreadId(null);
-              setRefPreview(null);
-            }}
+            onClose={handleCloseThread}
           />
         )}
       </main>

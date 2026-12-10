@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   Bookmark,
@@ -20,13 +20,30 @@ import type {
   PoFilterMode,
   PostItem,
   PublicCookie,
+  ReadingPosition,
 } from '../types/nmb';
 import { isTipsPost, stripTagsInline } from '../utils/format';
 import { PagePicker } from './PagePicker';
 import { PostCard } from './PostCard';
 import { ReplyComposer } from './ReplyComposer';
 
-const REPLIES_PER_PAGE = 19;
+export const REPLIES_PER_PAGE = 19;
+const PAGE_LOAD_COOLDOWN_MS = 240;
+const FLOOR_JUMP_GUARD_MS = 500;
+const READING_SAVE_DELAY_MS = 400;
+
+export type PageDirection = 'previous' | 'next';
+
+export interface PageLoad {
+  direction: PageDirection;
+  page: number;
+}
+
+export interface DetailPosition {
+  floorId?: number;
+  atReplies?: boolean;
+  restored?: boolean;
+}
 
 interface ThreadDetailProps {
   threadId: number;
@@ -34,13 +51,17 @@ interface ThreadDetailProps {
   onStartResize: (e: React.MouseEvent) => void;
   thread: PostItem | null;
   replies: PostItem[];
+  replyPageMap: Record<number, number>;
   page: number;
+  minLoadedPage: number;
   maxLoadedPage: number;
+  poHasNextPage: boolean;
   poFilterMode: PoFilterMode;
   loading: boolean;
-  loadingMore: boolean;
+  loadingMore: PageLoad | null;
+  pageErrors: Partial<Record<PageDirection, number>>;
   error: string | null;
-  highlightedFloorId: number | null;
+  position: DetailPosition | null;
   isSubscribed: boolean;
   forumName?: string;
   cdnBase: string;
@@ -68,7 +89,10 @@ interface ThreadDetailProps {
   onReportPost: (postId: number) => void;
   onRefresh: () => void;
   onJumpPage: (page: number) => void;
-  onLoadNextPage: () => void;
+  onLoadPage: (direction: PageDirection, beforePrepend?: () => void) => void;
+  onReadingPageChange: (page: number) => void;
+  onSaveReadingProgress: (position: ReadingPosition) => void;
+  onReadingRestored: () => void;
   onQuoteNo: (no: number) => void;
   onSubmitReply: (payload: {
     content: string;
@@ -92,13 +116,17 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
   onStartResize,
   thread,
   replies,
+  replyPageMap,
   page,
+  minLoadedPage,
   maxLoadedPage,
+  poHasNextPage,
   poFilterMode,
   loading,
   loadingMore,
+  pageErrors,
   error,
-  highlightedFloorId,
+  position,
   isSubscribed,
   forumName,
   cdnBase,
@@ -126,7 +154,10 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
   onReportPost,
   onRefresh,
   onJumpPage,
-  onLoadNextPage,
+  onLoadPage,
+  onReadingPageChange,
+  onSaveReadingProgress,
+  onReadingRestored,
   onQuoteNo,
   onSubmitReply,
   onOpenImage,
@@ -138,34 +169,27 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
   onClose,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const topSentinelRef = useRef<HTMLDivElement>(null);
+  const bottomSentinelRef = useRef<HTMLDivElement>(null);
+  const replyListRef = useRef<HTMLDivElement>(null);
+  const readingFloorsRef = useRef<NodeListOf<HTMLElement> | null>(null);
+  const positionedRef = useRef<DetailPosition | null>(null);
+  const protectedUntilRef = useRef(0);
+  const prependSnapshotRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const wantsPreviousRef = useRef(false);
+  const checkPreviousRef = useRef<(() => void) | null>(null);
+  const readingTimerRef = useRef<number | null>(null);
+  const pendingReadingRef = useRef<ReadingPosition | null>(null);
   const [sharedCopied, setSharedCopied] = useState(false);
-
-  useEffect(() => {
-    setSharedCopied(false);
-  }, [threadId]);
-
-  useEffect(() => {
-    if (!highlightedFloorId) {
-      scrollRef.current?.scrollTo({ top: 0 });
-    }
-  }, [threadId, page, poFilterMode]);
-
-  useEffect(() => {
-    if (!highlightedFloorId) return;
-    const timer = window.setTimeout(() => {
-      const el = document.getElementById(`floor-${highlightedFloorId}`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 60);
-    return () => window.clearTimeout(timer);
-  }, [highlightedFloorId, replies]);
+  const [highlightedFloorId, setHighlightedFloorId] = useState<number | null>(null);
 
   const totalReplies = thread?.ReplyCount ?? replies.length;
-  const totalPages = Math.max(1, Math.ceil(totalReplies / REPLIES_PER_PAGE));
-  const hasNextPage = maxLoadedPage < totalPages;
+  const totalPages = Math.max(maxLoadedPage, Math.ceil(totalReplies / REPLIES_PER_PAGE));
   const isPoOnly = poFilterMode === 'po-only';
   const isExcludePo = poFilterMode === 'exclude-po';
+  const hasNextPage = isPoOnly ? poHasNextPage : maxLoadedPage < totalPages;
+  const hasPreviousPage = !isPoOnly && minLoadedPage > 1;
 
   const ownCookieHashSet = useMemo(() => {
     const set = new Set<string>();
@@ -193,6 +217,170 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
       return true;
     });
   }, [replies, hideTips, isExcludePo, thread?.user_hash, blockedCookies, blockedKeywords]);
+
+  useEffect(() => {
+    setSharedCopied(false);
+  }, [threadId]);
+
+  useLayoutEffect(() => {
+    readingFloorsRef.current = replyListRef.current?.querySelectorAll<HTMLElement>(
+      'article[data-floor-id]:not([data-floor-id="9999999"])',
+    ) ?? null;
+  }, [visibleReplies]);
+
+  const flushReading = useCallback(() => {
+    if (readingTimerRef.current !== null) {
+      window.clearTimeout(readingTimerRef.current);
+      readingTimerRef.current = null;
+    }
+    const pending = pendingReadingRef.current;
+    pendingReadingRef.current = null;
+    if (pending) onSaveReadingProgress(pending);
+  }, [onSaveReadingProgress]);
+
+  useLayoutEffect(() => flushReading, [flushReading]);
+
+  const capturePrepend = useCallback(() => {
+    const root = scrollRef.current;
+    if (root) prependSnapshotRef.current = { scrollTop: root.scrollTop, scrollHeight: root.scrollHeight };
+  }, []);
+
+  useLayoutEffect(() => {
+    const root = scrollRef.current;
+    const previous = prependSnapshotRef.current;
+    if (!root || !previous) return;
+    prependSnapshotRef.current = null;
+    root.scrollTop = previous.scrollTop + (root.scrollHeight - previous.scrollHeight);
+    lastScrollTopRef.current = root.scrollTop;
+    wantsPreviousRef.current = false;
+  }, [minLoadedPage]);
+
+  useLayoutEffect(() => {
+    const root = scrollRef.current;
+    if (!root || position === positionedRef.current) return;
+    if (position && loading) return;
+    positionedRef.current = position;
+    flushReading();
+    wantsPreviousRef.current = false;
+    protectedUntilRef.current = performance.now() + (position?.floorId ? FLOOR_JUMP_GUARD_MS : PAGE_LOAD_COOLDOWN_MS);
+
+    const floor = position?.floorId ? root.querySelector<HTMLElement>(`[id="floor-${position.floorId}"]`) : null;
+    const target = floor ?? (position?.atReplies ? topSentinelRef.current : null);
+    if (target) {
+      const rect = target.getBoundingClientRect();
+      const inset = floor ? Math.max(0, (root.clientHeight - rect.height) / 2) : 0;
+      root.scrollTop += rect.top - root.getBoundingClientRect().top - inset;
+    } else if (!position?.floorId) {
+      root.scrollTop = 0;
+    }
+    lastScrollTopRef.current = root.scrollTop;
+    setHighlightedFloorId(floor ? position?.floorId ?? null : null);
+    if (floor && position?.floorId && replyPageMap[position.floorId] !== undefined) {
+      onReadingPageChange(replyPageMap[position.floorId]);
+    }
+    if (position?.restored) onReadingRestored();
+  }, [position, loading, replyPageMap, flushReading, onReadingPageChange, onReadingRestored]);
+
+  useEffect(() => {
+    if (highlightedFloorId === null) return;
+    const timer = window.setTimeout(() => setHighlightedFloorId(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [highlightedFloorId, position]);
+
+  useLayoutEffect(() => {
+    const root = scrollRef.current;
+    const top = topSentinelRef.current;
+    const bottom = bottomSentinelRef.current;
+    if (!root || !thread || !position || loading || loadingMore || error) return;
+
+    const observePrevious = hasPreviousPage && !pageErrors.previous;
+    const observeNext = hasNextPage && !pageErrors.next;
+    if (!observePrevious && !observeNext) return;
+
+    let active = true;
+    let requested = false;
+    let topNear = false;
+    const requestPrevious = () => {
+      if (!active || requested || !topNear || !wantsPreviousRef.current) return;
+      const rect = top?.getBoundingClientRect();
+      const viewport = root.getBoundingClientRect();
+      if (!rect || rect.bottom < viewport.top - 220 || rect.top > viewport.bottom + 220) return;
+      requested = true;
+      wantsPreviousRef.current = false;
+      onLoadPage('previous', capturePrepend);
+    };
+    checkPreviousRef.current = requestPrevious;
+
+    const observer = new IntersectionObserver((entries) => {
+      if (!active || requested) return;
+      for (const entry of entries) {
+        if (entry.target === top) topNear = entry.isIntersecting;
+      }
+      requestPrevious();
+      if (!requested && entries.some((entry) => entry.target === bottom && entry.isIntersecting)) {
+        requested = true;
+        onLoadPage('next');
+      }
+    }, { root, rootMargin: '220px 0px' });
+
+    // Re-arm after each request, including when filtering leaves the bottom sentinel in view.
+    const timer = window.setTimeout(() => {
+      if (observePrevious && top) observer.observe(top);
+      if (observeNext && bottom) observer.observe(bottom);
+    }, Math.max(PAGE_LOAD_COOLDOWN_MS, protectedUntilRef.current - performance.now()));
+
+    return () => {
+      active = false;
+      checkPreviousRef.current = null;
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [thread, position, loading, loadingMore, error, hasPreviousPage, hasNextPage,
+    pageErrors, onLoadPage, capturePrepend]);
+
+  const handleScroll = () => {
+    const root = scrollRef.current;
+    if (!root || loading || error || !position || root.scrollTop === lastScrollTopRef.current) return;
+    wantsPreviousRef.current = root.scrollTop < lastScrollTopRef.current;
+    lastScrollTopRef.current = root.scrollTop;
+    if (wantsPreviousRef.current) checkPreviousRef.current?.();
+    if (isPoOnly) return;
+
+    if (readingTimerRef.current !== null) window.clearTimeout(readingTimerRef.current);
+    readingTimerRef.current = null;
+    pendingReadingRef.current = null;
+    if (root.scrollTop < 40 && minLoadedPage === 1) {
+      onReadingPageChange(1);
+      return;
+    }
+
+    const floors = readingFloorsRef.current;
+    if (!floors?.length) return;
+    const viewport = root.getBoundingClientRect();
+    const readingLine = viewport.top + root.clientHeight / 3;
+    // Floors are in DOM order; find the first one extending past the reading line.
+    let low = 0;
+    let high = floors.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (floors[mid].getBoundingClientRect().bottom <= readingLine) low = mid + 1;
+      else high = mid;
+    }
+    const findVisible = (floor: HTMLElement | undefined) => {
+      const rect = floor?.getBoundingClientRect();
+      return rect && rect.bottom > viewport.top && rect.top < viewport.bottom ? floor : undefined;
+    };
+    const floor = findVisible(floors[low]) ?? findVisible(floors[low - 1]);
+    const floorId = Number(floor?.dataset.floorId);
+    if (!Number.isSafeInteger(floorId) || floorId <= 0) return;
+    const readingPage = replyPageMap[floorId] ?? page;
+    if (readingPage !== page) onReadingPageChange(readingPage);
+    pendingReadingRef.current = { threadId, page: readingPage, floorId };
+    readingTimerRef.current = window.setTimeout(
+      flushReading,
+      Math.max(READING_SAVE_DELAY_MS, protectedUntilRef.current - performance.now()),
+    );
+  };
 
   const handleShare = () => {
     onShareThreadNo(threadId);
@@ -225,13 +413,13 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
 
       {/* Top header */}
       <div
-        className="shrink-0 px-3.5 py-2.5 border-b flex items-center justify-between gap-2"
+        className="relative z-30 shrink-0 px-3.5 py-2.5 border-b flex items-center justify-between gap-2"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border)',
         }}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 overflow-hidden">
           <span
             className="font-mono-num text-[13.5px] font-semibold truncate"
             style={{ color: 'var(--text-primary)' }}
@@ -240,7 +428,7 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
           </span>
           {forumName && (
             <span
-              className="text-[11px] px-2 py-0.5 rounded-md truncate shrink-0"
+              className="text-[11px] px-2 py-0.5 rounded-md truncate"
               style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
             >
               {forumName}
@@ -257,6 +445,9 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {totalPages > 1 && !isPoOnly && (
+            <PagePicker page={page} totalPages={totalPages} loading={loading} onJumpPage={onJumpPage} />
+          )}
           <button
             type="button"
             data-testid="po-filter-btn"
@@ -378,7 +569,18 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
       </div>
 
       {/* Scrollable thread content */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-2.5">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        onWheel={(e) => {
+          if (e.deltaY < 0 && e.currentTarget.scrollTop <= 1) {
+            wantsPreviousRef.current = true;
+            checkPreviousRef.current?.();
+          }
+        }}
+        className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-2.5"
+        style={{ overflowAnchor: 'none', scrollBehavior: 'auto' }}
+      >
         {error && (
           <div
             className="rounded-xl border px-3.5 py-2.5 text-[12.5px] flex items-center justify-between gap-2"
@@ -445,56 +647,60 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
 
         {/* Divider between PO and replies */}
         {thread && (
-          <div className="flex items-center justify-between gap-2 px-1 py-1">
-            <div className="flex items-center gap-2 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-              <span>
-                {isPoOnly
-                  ? '仅显示 PO 主回复'
-                  : isExcludePo
-                    ? `不看 PO 回复（当前显示 ${visibleReplies.length} 条）`
-                    : `全部回复 (${totalReplies})`}
-              </span>
-              {totalPages > 1 && (
-                <span className="font-mono-num">
-                  · 第 {page === maxLoadedPage ? page : `${page}-${maxLoadedPage}`} / {totalPages} 页
-                </span>
-              )}
-            </div>
-
+          <div className="flex items-center gap-2 px-1 py-1 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+            <span>
+              {isPoOnly
+                ? '仅显示 PO 主回复'
+                : isExcludePo
+                  ? `不看 PO 回复（当前显示 ${visibleReplies.length} 条）`
+                  : `全部回复 (${totalReplies})`}
+            </span>
             {totalPages > 1 && !isPoOnly && (
-              <PagePicker
-                page={page}
-                totalPages={totalPages}
-                loading={loading}
-                placement="down"
-                testIdPrefix="page-picker-top"
-                onJumpPage={onJumpPage}
-              />
+              <span className="font-mono-num">
+                · 第 {minLoadedPage === maxLoadedPage ? minLoadedPage : `${minLoadedPage}-${maxLoadedPage}`} / {totalPages} 页
+              </span>
             )}
           </div>
         )}
 
-        {/* Replies list */}
-        {visibleReplies.map((reply) => (
-          <PostCard
-            key={reply.id}
-            post={reply}
-            variant="detail"
-            cdnBase={cdnBase}
-            fontSize={fontSize}
-            isPo={Boolean(thread && reply.user_hash === thread.user_hash)}
-            isMe={isMePost(reply)}
-            isHighlighted={highlightedFloorId === reply.id}
-            onQuoteNo={onQuoteNo}
-            onOpenImage={onOpenImage}
-            onRefClick={onRefClick}
-            onRefEnter={onRefEnter}
-            onRefLeave={onRefLeave}
-            onOpenThread={onOpenThread}
-            onBlockCookie={onBlockCookie}
-            onReportPost={onReportPost}
-          />
-        ))}
+        <div ref={topSentinelRef} className="relative h-px">
+          {pageErrors.previous && (
+            <button
+              type="button"
+              disabled={loading || Boolean(loadingMore)}
+              onClick={() => onLoadPage('previous', capturePrepend)}
+              className="absolute bottom-0 right-0 rounded-md border px-2 text-[11.5px] cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+            >
+              第 {pageErrors.previous} 页加载失败，重试
+            </button>
+          )}
+        </div>
+
+        {visibleReplies.length > 0 && (
+          <div ref={replyListRef} className="space-y-2.5">
+            {visibleReplies.map((reply) => (
+              <PostCard
+                key={reply.id}
+                post={reply}
+                variant="detail"
+                cdnBase={cdnBase}
+                fontSize={fontSize}
+                isPo={Boolean(thread && reply.user_hash === thread.user_hash)}
+                isMe={isMePost(reply)}
+                isHighlighted={highlightedFloorId === reply.id}
+                onQuoteNo={onQuoteNo}
+                onOpenImage={onOpenImage}
+                onRefClick={onRefClick}
+                onRefEnter={onRefEnter}
+                onRefLeave={onRefLeave}
+                onOpenThread={onOpenThread}
+                onBlockCookie={onBlockCookie}
+                onReportPost={onReportPost}
+              />
+            ))}
+          </div>
+        )}
 
         {thread && !loading && visibleReplies.length === 0 && (
           <div className="py-10 text-center text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
@@ -506,56 +712,26 @@ export const ThreadDetail: React.FC<ThreadDetailProps> = ({
           </div>
         )}
 
-        {/* Load next page inline & bottom page picker (#29) */}
-        {thread && !isPoOnly && totalPages > 1 && (
-          <div className="pt-1 pb-2 flex flex-wrap items-center justify-center gap-2.5">
-            {hasNextPage && (
+        {thread && position && (
+          <div ref={bottomSentinelRef} className="min-h-6 flex justify-center items-center pb-1 text-[11.5px]"
+            style={{ color: 'var(--text-muted)' }}>
+            {loadingMore?.direction === 'next' ? (
+              <span role="status" className="flex items-center gap-1.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                正在加载第 {loadingMore.page}{isPoOnly ? '' : ` / ${totalPages}`} 页…
+              </span>
+            ) : pageErrors.next ? (
               <button
                 type="button"
-                onClick={onLoadNextPage}
-                disabled={loadingMore}
-                className="h-8 px-4 rounded-lg border text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--text-secondary)',
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover)')}
-                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
+                onClick={() => onLoadPage('next')}
+                disabled={loading || Boolean(loadingMore)}
+                className="underline underline-offset-2 cursor-pointer disabled:opacity-50"
               >
-                {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>
-                  {loadingMore ? '加载中...' : `继续加载第 ${maxLoadedPage + 1} / ${totalPages} 页`}
-                </span>
+                第 {pageErrors.next} 页加载失败，重试
               </button>
-            )}
-            <PagePicker
-              page={maxLoadedPage}
-              totalPages={totalPages}
-              loading={loading}
-              placement="up"
-              testIdPrefix="page-picker-bottom"
-              onJumpPage={onJumpPage}
-            />
-          </div>
-        )}
-
-        {thread && isPoOnly && replies.length >= REPLIES_PER_PAGE && (
-          <div className="pt-1 pb-2 flex justify-center">
-            <button
-              type="button"
-              onClick={onLoadNextPage}
-              disabled={loadingMore}
-              className="h-8 px-4 rounded-lg border text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>加载更多 PO 回复</span>
-            </button>
+            ) : !loading && !error && !hasNextPage ? (
+              <span>已加载全部 {isPoOnly ? maxLoadedPage : totalPages} 页</span>
+            ) : null}
           </div>
         )}
       </div>

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { ReadingProgressEntry } from './store';
 
 const bridge = {
   platform: process.platform,
@@ -37,6 +38,11 @@ const bridge = {
     }) => ipcRenderer.invoke('drafts:save', input),
     load: (id: string) => ipcRenderer.invoke('drafts:load', id),
     delete: (id: string) => ipcRenderer.invoke('drafts:delete', id),
+  },
+  readingProgress: {
+    getAll: () => ipcRenderer.invoke('readingProgress:getAll'),
+    save: (position: Omit<ReadingProgressEntry, 'updatedAt'>) =>
+      ipcRenderer.invoke('readingProgress:save', position),
   },
   store: {
     getSettings: () => ipcRenderer.invoke('store:get-settings'),

@@ -60,7 +60,7 @@ export interface PostItem {
 export interface PublicCookie {
   id: string;
   label: string;
-  /** Official 7-char short cookie name from Xdao /Member (e.g. HGgnEEu) */
+  /** Official 7-char short cookie name from Xdao /Member (e.g. AbCd123) */
   cookieName: string;
   /** Optional custom special name assigned by user; empty => render "🍪" + cookieName */
   customLabel: string;
@@ -166,6 +166,16 @@ export interface HistoryItem {
   now: string;
   replyCount: number;
   visitedAt: number;
+}
+
+export interface ReadingPosition {
+  threadId: number;
+  page: number;
+  floorId: number;
+}
+
+export interface ReadingProgressEntry extends ReadingPosition {
+  updatedAt: number;
 }
 
 export interface DraftImageMeta {
@@ -278,6 +288,10 @@ export interface FukongdaoBridge {
       error?: string;
     }>;
     delete: (id: string) => Promise<DraftItem[]>;
+  };
+  readingProgress: {
+    getAll: () => Promise<Record<string, ReadingProgressEntry>>;
+    save: (position: ReadingPosition) => Promise<{ entry: ReadingProgressEntry; evictedThreadId?: number }>;
   };
   store: {
     getSettings: () => Promise<AppSettings>;

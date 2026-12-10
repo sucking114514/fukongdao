@@ -753,6 +753,10 @@ function registerIpc(): void {
   ipcMain.handle('store:push-history', (_e, item: Omit<HistoryItem, 'visitedAt'>) => store.pushHistory(item));
   ipcMain.handle('store:clear-history', () => store.clearHistory());
 
+  // Reading progress (#31)
+  ipcMain.handle('readingProgress:getAll', () => store.getReadingProgress());
+  ipcMain.handle('readingProgress:save', (_e, position: unknown) => store.saveReadingProgress(position));
+
   // Drafts (#19)
   ipcMain.handle('drafts:list', () => store.listDrafts());
   ipcMain.handle(
@@ -1011,6 +1015,7 @@ if (!gotLock) {
   });
 
   app.on('before-quit', () => {
+    getStore().flushReadingProgress();
     feedWatcher?.stop();
     void agentBridge?.stop();
   });

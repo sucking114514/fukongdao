@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 
 interface PagePickerProps {
   page: number;
   totalPages: number;
   loading: boolean;
-  placement?: 'down' | 'up';
-  testIdPrefix?: string;
   onJumpPage: (page: number) => void;
 }
 
@@ -14,26 +12,26 @@ export const PagePicker: React.FC<PagePickerProps> = ({
   page,
   totalPages,
   loading,
-  placement = 'down',
-  testIdPrefix = 'page-picker',
   onJumpPage,
 }) => {
   const [open, setOpen] = useState(false);
   const [inputVal, setInputVal] = useState(String(page));
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
   const activeBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    setInputVal(String(page));
-  }, [page]);
+    const grid = gridRef.current;
+    const active = activeBtnRef.current;
+    if (open && grid && active) {
+      grid.scrollTop = active.offsetTop - (grid.clientHeight - active.offsetHeight) / 2;
+    }
+  }, [open, page]);
 
   useEffect(() => {
     if (!open) return;
-    setInputVal(String(page));
-    const timer = window.setTimeout(() => {
-      activeBtnRef.current?.scrollIntoView({ block: 'nearest' });
-    }, 20);
     const onMouseDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false);
@@ -41,30 +39,33 @@ export const PagePicker: React.FC<PagePickerProps> = ({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        e.stopPropagation();
+        e.preventDefault();
+        e.stopImmediatePropagation();
         setOpen(false);
+        triggerRef.current?.focus();
       }
     };
     window.addEventListener('mousedown', onMouseDown);
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
-      window.clearTimeout(timer);
       window.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open, page]);
+  }, [open]);
 
+  const firstGridPage = Math.min(
+    Math.floor((page - 1) / 500) * 500 + 1,
+    Math.max(1, totalPages - 499),
+  );
   const pageNumbers = useMemo(() => {
     const count = Math.min(totalPages, 500);
-    return Array.from({ length: count }, (_, idx) => idx + 1);
-  }, [totalPages]);
+    return Array.from({ length: count }, (_, idx) => firstGridPage + idx);
+  }, [firstGridPage, totalPages]);
 
   const jumpTo = (target: number) => {
-    const clamped = Math.max(1, Math.min(totalPages, Math.floor(target)));
+    if (loading) return;
     setOpen(false);
-    if (clamped !== page) {
-      onJumpPage(clamped);
-    }
+    onJumpPage(target);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -81,27 +82,17 @@ export const PagePicker: React.FC<PagePickerProps> = ({
   return (
     <div ref={rootRef} className="relative flex items-center gap-1">
       <button
+        ref={triggerRef}
         type="button"
-        disabled={page <= 1 || loading}
-        onClick={() => jumpTo(page - 1)}
-        title="上一页"
-        className="w-6 h-6 rounded-md border flex items-center justify-center disabled:opacity-35 cursor-pointer transition-colors"
-        style={{
-          borderColor: 'var(--border)',
-          color: 'var(--text-secondary)',
-          backgroundColor: 'var(--bg-surface)',
-        }}
-      >
-        <ChevronLeft className="w-3.5 h-3.5" />
-      </button>
-
-      <button
-        type="button"
-        data-testid={`${testIdPrefix}-trigger`}
+        data-testid="page-picker-trigger"
+        aria-expanded={open}
         disabled={loading}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open) setInputVal(String(page));
+          setOpen(!open);
+        }}
         title="点击选择页码直接跳转"
-        className="h-6 px-2 rounded-md border font-mono-num text-[11.5px] flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+        className="h-7 px-2 rounded-lg border font-mono-num text-[11.5px] flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
         style={{
           borderColor: open ? 'var(--accent)' : 'var(--border)',
           backgroundColor: open ? 'var(--accent-soft)' : 'var(--bg-surface)',
@@ -114,43 +105,10 @@ export const PagePicker: React.FC<PagePickerProps> = ({
         <ChevronDown className={`w-3 h-3 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
       </button>
 
-      <button
-        type="button"
-        disabled={page >= totalPages || loading}
-        onClick={() => jumpTo(page + 1)}
-        title="下一页"
-        className="w-6 h-6 rounded-md border flex items-center justify-center disabled:opacity-35 cursor-pointer transition-colors"
-        style={{
-          borderColor: 'var(--border)',
-          color: 'var(--text-secondary)',
-          backgroundColor: 'var(--bg-surface)',
-        }}
-      >
-        <ChevronRight className="w-3.5 h-3.5" />
-      </button>
-
-      {page < totalPages && (
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => jumpTo(totalPages)}
-          className="h-6 px-1.5 rounded-md border text-[11px] cursor-pointer ml-0.5 transition-colors disabled:opacity-50"
-          style={{
-            borderColor: 'var(--border)',
-            backgroundColor: 'var(--bg-surface)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          末页
-        </button>
-      )}
-
       {open && (
         <div
-          data-testid={`${testIdPrefix}-popover`}
-          className={`animate-pop-in absolute right-0 z-40 w-[236px] rounded-xl border p-2.5 shadow-lg ${
-            placement === 'up' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-          }`}
+          data-testid="page-picker-popover"
+          className="animate-pop-in absolute left-0 top-full mt-1.5 z-40 w-[236px] rounded-xl border p-2.5 shadow-lg"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border)',
@@ -162,7 +120,8 @@ export const PagePicker: React.FC<PagePickerProps> = ({
               ref={inputRef}
               type="text"
               inputMode="numeric"
-              data-testid={`${testIdPrefix}-input`}
+              data-testid="page-picker-input"
+              aria-label="页码"
               value={inputVal}
               onChange={(e) => setInputVal(e.target.value.replace(/\D/g, ''))}
               placeholder={`1-${totalPages}`}
@@ -175,7 +134,7 @@ export const PagePicker: React.FC<PagePickerProps> = ({
             />
             <button
               type="submit"
-              data-testid={`${testIdPrefix}-go`}
+              data-testid="page-picker-go"
               className="h-7 px-2.5 rounded-lg text-[11.5px] font-medium cursor-pointer shrink-0"
               style={{
                 backgroundColor: 'var(--accent)',
@@ -186,8 +145,21 @@ export const PagePicker: React.FC<PagePickerProps> = ({
             </button>
           </form>
 
-          {/* Clickable page grid */}
-          <div className="max-h-[188px] overflow-y-auto grid grid-cols-5 gap-1 pr-0.5">
+          <div className="mb-2 grid grid-cols-2 gap-1.5">
+            {([{ label: '首页', target: 1 }, { label: '末页', target: totalPages }]).map(({ label, target }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => jumpTo(target)}
+                className="h-7 rounded-lg border text-[11.5px] cursor-pointer"
+                style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+              >
+                {label}（第 {target} 页）
+              </button>
+            ))}
+          </div>
+
+          <div ref={gridRef} className="relative max-h-[188px] overflow-y-auto grid grid-cols-5 gap-1 pr-0.5">
             {pageNumbers.map((num) => {
               const isCurrent = num === page;
               return (
@@ -195,7 +167,8 @@ export const PagePicker: React.FC<PagePickerProps> = ({
                   key={num}
                   ref={isCurrent ? activeBtnRef : undefined}
                   type="button"
-                  data-testid={`${testIdPrefix}-item-${num}`}
+                  data-testid={`page-picker-item-${num}`}
+                  aria-current={isCurrent ? 'page' : undefined}
                   onClick={() => jumpTo(num)}
                   className="h-7 rounded-md font-mono-num text-[11.5px] font-medium flex items-center justify-center transition-colors cursor-pointer border"
                   style={{
@@ -224,7 +197,7 @@ export const PagePicker: React.FC<PagePickerProps> = ({
 
           {totalPages > 500 && (
             <div className="mt-1.5 text-[10.5px] text-center" style={{ color: 'var(--text-muted)' }}>
-              共 {totalPages} 页，超过 500 页请直接输入页码跳转
+              共 {totalPages} 页，可直接输入任意页码跳转
             </div>
           )}
         </div>

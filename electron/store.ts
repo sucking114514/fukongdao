@@ -11,7 +11,7 @@ export interface StoredCookieRaw {
   id: string;
   /** Legacy/fallback name (e.g. "饼干 1") */
   label: string;
-  /** Official 7-char short cookie name shown in Xdao /Member (e.g. "AbC12dE") */
+  /** Official 7-char short cookie name shown in Xdao /Member (e.g. "AbCd123") */
   cookieName?: string;
   /** Optional user-assigned custom special name; empty means show "🍪" + cookieName */
   customLabel?: string;
@@ -111,6 +111,22 @@ export interface HistoryItem {
   visitedAt: number;
 }
 
+export interface ReadingProgressEntry {
+  threadId: number;
+  page: number;
+  floorId: number;
+  updatedAt: number;
+}
+
+type ReadingPosition = Omit<ReadingProgressEntry, 'updatedAt'>;
+const READING_PROGRESS_LIMIT = 500;
+
+function isReadingPosition(value: unknown): value is ReadingPosition {
+  if (!value || typeof value !== 'object') return false;
+  const { threadId, page, floorId } = value as ReadingPosition;
+  return [threadId, page, floorId].every((id) => Number.isSafeInteger(id) && id > 0);
+}
+
 export interface DraftImageMeta {
   fileName: string;
   origName: string;
@@ -146,6 +162,7 @@ interface PersistedState {
   myReplies: MyReplyRecord[];
   settings: AppSettings;
   history: HistoryItem[];
+  readingProgress: Record<string, ReadingProgressEntry>;
   drafts: DraftItem[];
   windowBounds?: WindowBounds;
 }
@@ -294,7 +311,7 @@ export function parseQrCodeUrl(urlStr: string): { hash: string; cookieName?: str
 /**
  * Supports:
  * 1) Official QR code image URL (qrcode.php?...&text=<base64>&base64=1)
- * 2) JSON exported from Xdao / 霞岛: {"cookie":"...","name":"AbC12dE"}
+ * 2) JSON exported from Xdao / 霞岛: {"cookie":"...","name":"AbCd123"}
  * 3) "userhash=xxx" (or full cookie header containing userhash=xxx)
  * 4) Raw userhash string
  */
@@ -338,6 +355,7 @@ function normalizeForCompare(val: string): string {
 class AppStore {
   private state: PersistedState;
   private filePath: string;
+  private readingProgressTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.filePath = path.join(app.getPath('userData'), 'fukongdao-state.json');
@@ -420,6 +438,13 @@ class AppStore {
               : defaults.expandedGroups,
           },
           history: Array.isArray(raw.history) ? raw.history.slice(0, 200) : [],
+          readingProgress: Object.fromEntries(
+            Object.values(raw.readingProgress ?? {})
+              .filter((entry) => isReadingPosition(entry) && Number.isFinite(entry.updatedAt))
+              .sort((a, b) => b.updatedAt - a.updatedAt)
+              .slice(0, READING_PROGRESS_LIMIT)
+              .map((entry) => [entry.threadId, entry]),
+          ),
           drafts: Array.isArray(raw.drafts)
             ? raw.drafts
                 .filter((d) => d && typeof d.id === 'string')
@@ -460,6 +485,7 @@ class AppStore {
       myReplies: [],
       settings: defaults,
       history: [],
+      readingProgress: {},
       drafts: [],
     };
     this.persist(initial);
@@ -475,6 +501,10 @@ class AppStore {
       const tempPath = `${this.filePath}.tmp`;
       fs.writeFileSync(tempPath, JSON.stringify(target, null, 2), 'utf8');
       fs.renameSync(tempPath, this.filePath);
+      if (this.readingProgressTimer !== null) {
+        clearTimeout(this.readingProgressTimer);
+        this.readingProgressTimer = null;
+      }
     } catch (err) {
       console.error('Failed to save state:', err);
     }
@@ -905,6 +935,39 @@ class AppStore {
     this.state.history = [];
     this.persist();
     return [];
+  }
+
+  getReadingProgress(): Record<string, ReadingProgressEntry> {
+    return { ...this.state.readingProgress };
+  }
+
+  saveReadingProgress(position: unknown): { entry: ReadingProgressEntry; evictedThreadId?: number } {
+    if (!isReadingPosition(position)) throw new Error('阅读位置无效');
+    const { threadId, page, floorId } = position;
+    const entries = this.state.readingProgress;
+    const entry = { threadId, page, floorId, updatedAt: Date.now() };
+    entries[threadId] = entry;
+
+    let evictedThreadId: number | undefined;
+    const recent = Object.values(entries);
+    if (recent.length > READING_PROGRESS_LIMIT) {
+      const oldest = recent.filter((item) => item.threadId !== threadId)
+        .reduce((a, b) => b.updatedAt < a.updatedAt ? b : a);
+      evictedThreadId = oldest.threadId;
+      delete entries[evictedThreadId];
+    }
+
+    if (this.readingProgressTimer === null) {
+      this.readingProgressTimer = setTimeout(() => {
+        this.readingProgressTimer = null;
+        this.persist();
+      }, 1000);
+    }
+    return { entry, evictedThreadId };
+  }
+
+  flushReadingProgress(): void {
+    if (this.readingProgressTimer !== null) this.persist();
   }
 
   // Drafts (#19)

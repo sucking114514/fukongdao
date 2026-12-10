@@ -342,6 +342,7 @@ export const PostCard: React.FC<PostCardProps> = ({
   return (
     <article
       id={`floor-${post.id}`}
+      data-floor-id={post.id}
       className={`group rounded-xl border px-4 py-3 transition-colors ${isHighlighted ? 'floor-flash' : ''}`}
       style={{
         backgroundColor: cardBg,

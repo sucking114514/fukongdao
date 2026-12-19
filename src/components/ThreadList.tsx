@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowUp,
@@ -53,6 +53,7 @@ interface ThreadListProps {
   loading: boolean;
   loadingMore: boolean;
   error: string | null;
+  loadMoreError?: string | null;
   page: number;
   hasMore: boolean;
   selectedThreadId: number | null;
@@ -97,6 +98,7 @@ export const ThreadList: React.FC<ThreadListProps> = ({
   loading,
   loadingMore,
   error,
+  loadMoreError = null,
   page,
   hasMore,
   selectedThreadId,
@@ -135,7 +137,15 @@ export const ThreadList: React.FC<ThreadListProps> = ({
   const [importOpen, setImportOpen] = useState(false);
   const [importTidInput, setImportTidInput] = useState('');
   const [importing, setImporting] = useState(false);
+  const [autoLoadPaused, setAutoLoadPaused] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const bottomSentinelRef = useRef<HTMLDivElement>(null);
+  const emptyAutoStreakRef = useRef(0);
+  const prevPageSnapshotRef = useRef<{ navKey: string; page: number; visibleCount: number }>({
+    navKey: '',
+    page: 1,
+    visibleCount: 0,
+  });
 
   const directId = useMemo(() => parseDirectThreadId(searchInput), [searchInput]);
 
@@ -256,6 +266,89 @@ export const ThreadList: React.FC<ThreadListProps> = ({
         h.title.toLowerCase().includes(q),
     );
   }, [history, searchInput]);
+
+  const navKey =
+    activeNav.kind === 'forum' || activeNav.kind === 'timeline'
+      ? `${activeNav.kind}:${activeNav.id}`
+      : activeNav.kind;
+
+  // Guard against infinite auto-fetch loops if heavy block filters hide entire pages (#32)
+  useEffect(() => {
+    const prev = prevPageSnapshotRef.current;
+    if (prev.navKey !== navKey || page <= 1) {
+      emptyAutoStreakRef.current = 0;
+      setAutoLoadPaused(false);
+    } else if (page > prev.page) {
+      if (filteredThreads.length > prev.visibleCount) {
+        emptyAutoStreakRef.current = 0;
+        setAutoLoadPaused(false);
+      } else {
+        emptyAutoStreakRef.current += 1;
+        if (emptyAutoStreakRef.current >= 3) {
+          setAutoLoadPaused(true);
+        }
+      }
+    }
+    prevPageSnapshotRef.current = { navKey, page, visibleCount: filteredThreads.length };
+  }, [navKey, page, filteredThreads.length]);
+
+  // Auto-load next page when scrolling near bottom of forum / timeline / feed (#32)
+  useEffect(() => {
+    const root = scrollRef.current;
+    const sentinel = bottomSentinelRef.current;
+    const isRemoteList = activeNav.kind === 'timeline' || activeNav.kind === 'forum' || activeNav.kind === 'feed';
+    if (
+      !root ||
+      !sentinel ||
+      !isRemoteList ||
+      threads.length === 0 ||
+      !hasMore ||
+      loading ||
+      loadingMore ||
+      Boolean(error) ||
+      Boolean(loadMoreError) ||
+      autoLoadPaused ||
+      searchInput.trim().length > 0
+    ) {
+      return;
+    }
+
+    let active = true;
+    let requested = false;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!active || requested) return;
+        if (entries.some((entry) => entry.isIntersecting)) {
+          requested = true;
+          onLoadMore();
+        }
+      },
+      { root, rootMargin: '260px 0px' },
+    );
+
+    const timer = window.setTimeout(() => {
+      if (active) observer.observe(sentinel);
+    }, 120);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [
+    activeNav.kind,
+    navKey,
+    threads.length,
+    page,
+    hasMore,
+    loading,
+    loadingMore,
+    error,
+    loadMoreError,
+    autoLoadPaused,
+    searchInput,
+    onLoadMore,
+  ]);
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && directId) {
@@ -599,7 +692,7 @@ export const ThreadList: React.FC<ThreadListProps> = ({
                 autoFocus
                 value={importTidInput}
                 onChange={(e) => setImportTidInput(e.target.value)}
-                placeholder="输入串号（如 52752005 或 >>No.52752005）自动拉取收录…"
+                placeholder="输入串号（如 69908428 或 >>No.69908428）自动拉取收录…"
                 className="flex-1 h-8 px-2.5 rounded-lg border font-mono-num text-[12px] outline-none"
                 style={{
                   borderColor: 'var(--border)',
@@ -1035,31 +1128,55 @@ export const ThreadList: React.FC<ThreadListProps> = ({
               })}
 
               {threads.length > 0 && (
-                <div className="pt-2 pb-8 flex items-center justify-center">
-                  {hasMore ? (
+                <div
+                  ref={bottomSentinelRef}
+                  data-testid="list-bottom-sentinel"
+                  className="min-h-10 pt-2 pb-8 flex items-center justify-center text-[12px]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {loadingMore ? (
+                    <span role="status" className="inline-flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>正在加载第 {page + 1} 页…</span>
+                    </span>
+                  ) : loadMoreError ? (
                     <button
                       type="button"
                       onClick={onLoadMore}
-                      disabled={loadingMore}
-                      className="h-9 px-5 rounded-xl border text-[13px] font-medium flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border)',
-                        color: 'var(--text-secondary)',
-                      }}
-                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-hover)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-surface)')}
+                      className="underline underline-offset-2 cursor-pointer"
+                      style={{ color: 'var(--text-secondary)' }}
                     >
-                      {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>{loadingMore ? '正在加载...' : `加载第 ${page + 1} 页`}</span>
+                      第 {page + 1} 页加载失败，点击重试
                     </button>
-                  ) : (
-                    <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                  ) : autoLoadPaused && hasMore ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        emptyAutoStreakRef.current = 0;
+                        setAutoLoadPaused(false);
+                        onLoadMore();
+                      }}
+                      className="underline underline-offset-2 cursor-pointer"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      当前过滤规则隐藏了较多项，点击继续加载第 {page + 1} 页
+                    </button>
+                  ) : hasMore && searchInput.trim().length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={onLoadMore}
+                      className="underline underline-offset-2 cursor-pointer"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      继续加载第 {page + 1} 页以扩大筛选范围
+                    </button>
+                  ) : !hasMore ? (
+                    <span>
                       {activeNav.kind === 'feed'
                         ? `共 ${threads.length} 个订阅串`
                         : `已经到底啦（共加载 ${page} 页）`}
                     </span>
-                  )}
+                  ) : null}
                 </div>
               )}
             </>

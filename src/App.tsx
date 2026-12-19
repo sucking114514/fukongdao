@@ -131,6 +131,8 @@ export default function App() {
   const [listLoading, setListLoading] = useState(false);
   const [listLoadingMore, setListLoadingMore] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
+  const [listLoadMoreError, setListLoadMoreError] = useState<string | null>(null);
+  const listBusyRef = useRef(false);
 
   // Right split pane (thread detail) state
   const [selectedThreadId, setSelectedThreadId] = useState<number | null>(null);
@@ -365,11 +367,16 @@ export default function App() {
   // Fetch center thread list
   const fetchList = useCallback(async (nav: NavTarget, targetPage: number, append: boolean) => {
     if (nav.kind === 'history' || nav.kind === 'myposts') return;
+    if (append && listBusyRef.current) return;
     const reqId = ++listReqSeqRef.current;
-    if (append) setListLoadingMore(true);
-    else {
+    listBusyRef.current = true;
+    if (append) {
+      setListLoadingMore(true);
+      setListLoadMoreError(null);
+    } else {
       setListLoading(true);
       setListError(null);
+      setListLoadMoreError(null);
     }
 
     try {
@@ -420,9 +427,12 @@ export default function App() {
       }
     } catch (err) {
       if (reqId !== listReqSeqRef.current) return;
-      setListError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      if (append) setListLoadMoreError(msg);
+      else setListError(msg);
     } finally {
       if (reqId === listReqSeqRef.current) {
+        listBusyRef.current = false;
         setListLoading(false);
         setListLoadingMore(false);
       }
@@ -431,9 +441,11 @@ export default function App() {
 
   useEffect(() => {
     if (activeNav.kind === 'history' || activeNav.kind === 'myposts') return;
+    listBusyRef.current = false;
     setThreads([]);
     setListPage(1);
     setListHasMore(false);
+    setListLoadMoreError(null);
     void fetchList(activeNav, 1, false);
   }, [activeNav, fetchList]);
 
@@ -1477,6 +1489,7 @@ export default function App() {
           loading={listLoading}
           loadingMore={listLoadingMore}
           error={listError}
+          loadMoreError={listLoadMoreError}
           page={listPage}
           hasMore={listHasMore}
           selectedThreadId={selectedThreadId}
